@@ -1,0 +1,17 @@
+[project]
+name = "telegram-promo-mcp"
+version = "0.2.0"
+description = "Reviewable Telegram user-session publishing tools for MCP"
+requires-python = ">=3.11"
+dependencies = ["mcp>=2.3,<3", "Telethon>=1.45,<2"]
+
+[project.scripts]
+tg-promo = "tg_promo_mcp.cli:main"
+tg-promo-server = "tg_promo_mcp.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["tg_promo_mcp*"]
