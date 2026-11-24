@@ -100,8 +100,11 @@ class Store:
             [peer_id, kind, reference_id, content, disable_preview],
             ensure_ascii=False).encode()).hexdigest()
         with self._db() as db:
-            old = db.execute("""SELECT id FROM drafts WHERE fingerprint=? AND created_at>?
+            old = db.execute("""SELECT id, status FROM drafts WHERE fingerprint=? AND created_at>?
                 ORDER BY created_at DESC LIMIT 1""", (fingerprint, now - 7 * 86400)).fetchone()
+            if old and old["status"] == "sent":
+                raise ValueError(f"Identical text was already published to this target "
+                                 f"in the last 7 days (draft {old['id']})")
             if old:
                 return self.draft(old["id"])
             draft_id = uuid.uuid4().hex[:12]

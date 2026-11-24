@@ -88,6 +88,12 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fake.sent[0][1], "Announcement")
         with self.assertRaises(PublishBlocked):
             await self.service.publish_next_part(draft["id"])
+        with self.assertRaisesRegex(ValueError, "already published"):
+            await self.service.prepare("@productchannel", "Announcement")
+
+    async def test_identical_pending_draft_is_reused(self):
+        self.allow(self.fake.channel)
+        draft = await self.service.prepare("@productchannel", "Announcement")
         duplicate = await self.service.prepare("@productchannel", "Announcement")
         self.assertEqual(duplicate["id"], draft["id"])
 

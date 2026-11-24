@@ -26,6 +26,8 @@ class FakeCrawlClient:
                                      datetime.now(timezone.utc), broadcast=True,
                                      access_hash=555, username="relatedchannel")
         self.next_error = None
+        self.dialogs = [SimpleNamespace(entity=self.channel), SimpleNamespace(entity=self.group),
+                        SimpleNamespace(entity=object())]
 
     async def get_entity(self, locator):
         if self.next_error:
@@ -62,8 +64,7 @@ class FakeCrawlClient:
         return []
 
     async def get_dialogs(self, limit):
-        return [SimpleNamespace(entity=self.channel), SimpleNamespace(entity=self.group),
-                SimpleNamespace(entity=object())]
+        return self.dialogs
 
 
 class CrawlerTests(unittest.IsolatedAsyncioTestCase):
@@ -74,9 +75,11 @@ class CrawlerTests(unittest.IsolatedAsyncioTestCase):
         self.publications = Store(directory / "test.sqlite3")
         self.store = CrawlStore(directory / "test.sqlite3")
         self.fake = FakeCrawlClient()
+        self.connections = 0
 
         @asynccontextmanager
         async def factory(_config):
+            self.connections += 1
             yield self.fake
 
         self.service = CrawlerService(self.config, self.store, factory)
@@ -143,6 +146,33 @@ class CrawlerTests(unittest.IsolatedAsyncioTestCase):
         result = await self.service.next(job["crawl_id"])
         self.assertEqual(result["new_nodes"], 0)
         self.assertEqual(len(self.store.report(job["crawl_id"])["nodes"]), 1)
+
+    async def test_duplicate_seeds_do_not_crowd_out_unique_ones(self):
+        job = await self.service.start(["@productchannel", "@productchannel", "@partnergroup"],
+                                       max_nodes=3, max_depth=0)
+        self.assertEqual(job["seeds"], 2)
+        locators = [n["locator"] for n in self.store.report(job["crawl_id"])["nodes"]]
+        self.assertEqual(sorted(locators), ["@partnergroup", "@productchannel"])
+
+    async def test_joined_dialog_duplicates_do_not_crowd_out_unique_ones(self):
+        self.fake.dialogs = [SimpleNamespace(entity=self.fake.channel),
+                             SimpleNamespace(entity=self.fake.group)]
+        job = await self.service.start(["@productchannel"], include_joined=True,
+                                       max_nodes=2, max_depth=0)
+        self.assertEqual(job["seeds"], 2)
+
+    async def test_no_connection_when_waiting_done_or_stopped(self):
+        job = await self.service.start(["@productchannel"], max_nodes=1, max_depth=0)
+        await self.service.next(job["crawl_id"])
+        self.assertEqual(self.connections, 1)
+        self.assertEqual((await self.service.next(job["crawl_id"]))["state"], "wait")
+        self.ready()
+        self.assertEqual((await self.service.next(job["crawl_id"]))["state"], "done")
+        self.assertEqual((await self.service.next(job["crawl_id"]))["state"], "done")
+        other = await self.service.start(["@productchannel"], max_nodes=1)
+        self.store.stop(other["crawl_id"])
+        self.assertEqual((await self.service.next(other["crawl_id"]))["state"], "stopped")
+        self.assertEqual(self.connections, 1)
 
 
 if __name__ == "__main__":

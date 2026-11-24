@@ -154,6 +154,17 @@ class CrawlStore:
             return {"state": "node", **dict(node), "recent_limit": crawl["recent_limit"],
                     "include_recommendations": bool(crawl["include_recommendations"])}
 
+    def has_ready_node(self, crawl_id: str) -> bool:
+        """True if claim() would hand out a node now (no state is changed)."""
+        with self._db() as db:
+            crawl = db.execute("SELECT status, next_allowed_at FROM crawls WHERE id=?",
+                               (crawl_id,)).fetchone()
+            if crawl is None or crawl["status"] != "running" \
+                    or int(time.time()) < crawl["next_allowed_at"]:
+                return False
+            return db.execute("""SELECT 1 FROM crawl_nodes WHERE crawl_id=?
+                AND status='pending' LIMIT 1""", (crawl_id,)).fetchone() is not None
+
     def postpone(self, crawl_id: str, locator: str, seconds: int) -> None:
         with self._db() as db:
             db.execute("UPDATE crawl_nodes SET status='pending', started_at=NULL "
@@ -257,9 +268,9 @@ class CrawlerService:
                     include_recommendations: bool = True) -> dict[str, Any]:
         if not seeds and not include_joined:
             raise ValueError("Provide seeds or set include_joined=True")
-        if len(seeds) > max_nodes:
+        normalized = list(dict.fromkeys(normalize_locator(s) for s in seeds))
+        if len(normalized) > max_nodes:
             raise ValueError("Too many seeds for max_nodes")
-        normalized = [normalize_locator(s) for s in seeds]
         if include_joined:
             async with self._lock, self.client_factory(self.config) as client:
                 for dialog in await client.get_dialogs(limit=100):
@@ -273,12 +284,16 @@ class CrawlerService:
                     normalized.append(locator)
                     if len(set(normalized)) >= max_nodes:
                         break
-        crawl_id = self.store.start(normalized[:max_nodes], max_depth, max_nodes,
+        seeds = list(dict.fromkeys(normalized))[:max_nodes]
+        crawl_id = self.store.start(seeds, max_depth, max_nodes,
                                     recent_limit, include_recommendations)
-        return {"crawl_id": crawl_id, "seeds": len(set(normalized[:max_nodes])),
+        return {"crawl_id": crawl_id, "seeds": len(seeds),
                 "max_depth": max_depth, "max_nodes": max_nodes}
 
     async def next(self, crawl_id: str) -> dict[str, Any]:
+        if not self.store.has_ready_node(crawl_id):
+            # Waiting, finished or stopped: answer without connecting to Telegram.
+            return self.store.claim(crawl_id)
         async with self._lock, self.client_factory(self.config) as client:
             claimed = self.store.claim(crawl_id)
             if claimed["state"] != "node":
