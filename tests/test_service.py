@@ -27,6 +27,9 @@ class FakeClient:
         self.get_me_error: Exception | None = None
 
     async def get_entity(self, target):
+        if isinstance(target, str) and target.lstrip("-").isdigit():
+            # Real Telethon treats a numeric string as a username/phone and fails.
+            raise ValueError(f'Cannot find any entity corresponding to "{target}"')
         if str(target) in ("@productchannel", "productchannel", str(utils.get_peer_id(self.channel))):
             return self.channel
         if str(target) in ("@partnergroup", "partnergroup", str(utils.get_peer_id(self.group))):
@@ -149,6 +152,14 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.draft(draft["id"])["status"], "approved")
         self.assertEqual(self.fake.sent, [])
         self.assertEqual((await self.service.publish_next_part(draft["id"]))["status"], "sent")
+
+    async def test_numeric_id_string_from_mcp_resolves_target(self):
+        self.allow(self.fake.channel)
+        peer = str(utils.get_peer_id(self.fake.channel))
+        draft = await self.service.prepare(peer, "By ID")
+        self.assertEqual(draft["peer_id"], int(peer))
+        result = await self.service.recent(peer)
+        self.assertEqual(result["target"], "Product Channel")
 
     async def test_revocation_blocks_approved_draft(self):
         self.allow(self.fake.channel)

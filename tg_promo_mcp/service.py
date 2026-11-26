@@ -70,6 +70,9 @@ class PromotionService:
         self._lock = asyncio.Lock()
 
     async def _resolve_allowed(self, client: Any, target: str | int) -> tuple[Any, dict[str, Any]]:
+        if isinstance(target, str) and target.strip().lstrip("-").isdigit():
+            # MCP passes IDs as strings; Telethon would treat them as usernames.
+            target = int(target.strip())
         entity = await client.get_entity(target)
         peer_id = utils.get_peer_id(entity)
         allowed = self.store.target(peer_id)
