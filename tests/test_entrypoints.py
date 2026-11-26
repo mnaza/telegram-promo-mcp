@@ -7,7 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -67,6 +67,49 @@ class EntrypointTests(unittest.IsolatedAsyncioTestCase):
             "list_drafts", "view_draft", "publish_next_part", "start_crawl", "crawl_next",
             "crawl_report", "list_crawls", "stop_crawl"})
         self.assertNotIn("approve", " ".join(names))  # Approval stays terminal-only.
+
+
+    async def test_server_reports_anticipated_errors_to_client(self):
+        from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+        sys.modules.pop("tg_promo_mcp.server", None)
+        server = importlib.import_module("tg_promo_mcp.server")
+        with self.assertRaisesRegex(ToolError, "Draft not found") as caught:
+            await server.mcp.call_tool("view_draft", {"draft_id": "missing"})
+        self.assertNotIsInstance(caught.exception, UnexpectedToolError)
+        with self.assertRaisesRegex(ToolError, "limit must be between"):
+            await server.mcp.call_tool("list_drafts", {"limit": 0})
+        draft_id = self.draft()
+
+        class Offline:  # Stands in for Telegram; the draft check fails before any send.
+            async def get_entity(self, peer_id):
+                raise AssertionError("must not resolve an unapproved draft")
+
+        @asynccontextmanager
+        async def offline(_config):
+            yield Offline()
+
+        with mock.patch.object(server.service, "client_factory", offline), \
+                mock.patch.object(server.service, "_saved_target", mock.AsyncMock()):
+            with self.assertRaisesRegex(ToolError, "Draft status is draft; no message was sent"):
+                await server.mcp.call_tool("publish_next_part", {"draft_id": draft_id})
+
+        @asynccontextmanager
+        async def logged_out(_config):
+            raise RuntimeError("No user session. Run `tg-promo login` in a terminal first.")
+            yield
+
+        with mock.patch.object(server.service, "client_factory", logged_out):
+            with self.assertRaisesRegex(ToolError, "tg-promo login"):
+                await server.mcp.call_tool("account_status", {})
+
+    async def test_server_keeps_crash_details_private(self):
+        from mcp.server.mcpserver.exceptions import UnexpectedToolError
+        sys.modules.pop("tg_promo_mcp.server", None)
+        server = importlib.import_module("tg_promo_mcp.server")
+        with mock.patch.object(server.store, "targets", side_effect=KeyError("secret detail")):
+            with self.assertRaises(UnexpectedToolError) as caught:
+                await server.mcp.call_tool("list_targets", {})
+        self.assertNotIn("secret detail", str(caught.exception))
 
 
 if __name__ == "__main__":

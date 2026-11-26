@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import functools
+import inspect
 import os
-from typing import Any
+from typing import Any, Callable
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from telethon import errors
 
 from .config import load_config
 from .crawler import CrawlStore, CrawlerService
@@ -19,27 +23,54 @@ crawl_store = CrawlStore(config.db_path)
 crawler = CrawlerService(config, crawl_store)
 mcp = MCPServer("Telegram Publishing")
 
+# Failures the model should read and act on (validation, blocked sends, a missing
+# login, Telegram refusals). Anything else is a crash and stays generic.
+_ANTICIPATED = (ValueError, RuntimeError, errors.RPCError)
 
-@mcp.tool()
+
+def _explained(fn: Callable[..., Any]) -> Callable[..., Any]:
+    if inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def run_async(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await fn(*args, **kwargs)
+            except _ANTICIPATED as exc:
+                raise ToolError(str(exc)) from exc
+        return run_async
+
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except _ANTICIPATED as exc:
+            raise ToolError(str(exc)) from exc
+    return run
+
+
+def tool() -> Callable[[Callable[..., Any]], Any]:
+    return lambda fn: mcp.tool()(_explained(fn))
+
+
+@tool()
 async def account_status() -> dict[str, Any]:
     """Identify the signed-in personal Telegram account and count allowed targets."""
     return await service.account_status()
 
 
-@mcp.tool()
+@tool()
 def list_targets() -> list[dict[str, Any]]:
     """List groups and channels explicitly authorized by the account owner."""
     return store.targets()
 
 
-@mcp.tool()
+@tool()
 async def recent_messages(target: str, limit: int = 10,
                           thread_id: int | None = None) -> dict[str, Any]:
     """Read recent context in an allowed group/channel; thread_id reads comments to a channel post."""
     return await service.recent(target, limit, thread_id)
 
 
-@mcp.tool()
+@tool()
 async def prepare_publication(target: str, text: str, kind: Kind = "post",
                               reference_message_id: int | None = None,
                               disable_link_preview: bool = False) -> dict[str, Any]:
@@ -48,7 +79,7 @@ async def prepare_publication(target: str, text: str, kind: Kind = "post",
                                  disable_link_preview)
 
 
-@mcp.tool()
+@tool()
 def list_drafts(limit: int = 20) -> list[dict[str, Any]]:
     """List recent drafts and publishing progress."""
     if not 1 <= limit <= 100:
@@ -56,19 +87,19 @@ def list_drafts(limit: int = 20) -> list[dict[str, Any]]:
     return store.list_drafts(limit)
 
 
-@mcp.tool()
+@tool()
 def view_draft(draft_id: str) -> dict[str, Any]:
     """Show the exact text, target, approval status and sent message IDs of a draft."""
     return brief(store.draft(draft_id))
 
 
-@mcp.tool()
+@tool()
 async def publish_next_part(draft_id: str) -> dict[str, Any]:
     """Send one part of a locally approved draft. Repeated calls progress an article, subject to rate limits."""
     return await service.publish_next_part(draft_id)
 
 
-@mcp.tool()
+@tool()
 async def start_crawl(seeds: list[str], include_joined: bool = False,
                       max_depth: int = 2, max_nodes: int = 30,
                       recent_limit: int = 5,
@@ -78,20 +109,20 @@ async def start_crawl(seeds: list[str], include_joined: bool = False,
                                recent_limit, include_recommendations)
 
 
-@mcp.tool()
+@tool()
 async def crawl_next(crawl_id: str) -> dict[str, Any]:
     """Inspect one channel/group, follow public links and linked discussions, and return progress."""
     return await crawler.next(crawl_id)
 
 
-@mcp.tool()
+@tool()
 def crawl_report(crawl_id: str, query: str = "", edge_offset: int = 0,
                  edge_limit: int = 200) -> dict[str, Any]:
     """Show discovered channels/groups and link sources; query filters titles and descriptions."""
     return crawl_store.report(crawl_id, query, edge_offset, edge_limit)
 
 
-@mcp.tool()
+@tool()
 def list_crawls(limit: int = 20) -> list[dict[str, Any]]:
     """List recent spider runs and their status."""
     if not 1 <= limit <= 100:
@@ -99,7 +130,7 @@ def list_crawls(limit: int = 20) -> list[dict[str, Any]]:
     return crawl_store.list_crawls(limit)
 
 
-@mcp.tool()
+@tool()
 def stop_crawl(crawl_id: str) -> dict[str, Any]:
     """Stop a spider run without changing any publication permissions."""
     crawl_store.stop(crawl_id)
