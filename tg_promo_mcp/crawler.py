@@ -308,11 +308,14 @@ class CrawlerService:
                 kind = entity_kind(entity)
                 title = getattr(entity, "title", locator)
                 about = ""
+                participants = getattr(entity, "participants_count", None)
                 linked: str | None = None
                 links: list[tuple[str, str, int]] = []
                 if isinstance(entity, types.Channel):
                     full = await client(functions.channels.GetFullChannelRequest(entity))
                     about = getattr(full.full_chat, "about", "") or ""
+                    # Channel entities omit the count; the full channel info has it.
+                    participants = getattr(full.full_chat, "participants_count", None) or participants
                     linked_id = getattr(full.full_chat, "linked_chat_id", None)
                     if linked_id:
                         linked_entity = next((c for c in full.chats if c.id == linked_id), None)
@@ -347,9 +350,13 @@ class CrawlerService:
                             if isinstance(e, types.MessageEntityTextUrl)]
                     for dest in public_links(" ".join([text, *urls])):
                         links.append((dest, "message", msg.id))
+                # Drop links back to this chat, whether it was reached by ID or by name.
+                own = getattr(entity, "username", None)
+                selves = {locator} | ({"@" + own.lower()} if own else set())
+                links = [link for link in links if link[0] not in selves]
                 metadata = {"peer_id": utils.get_peer_id(entity), "title": title,
                             "username": getattr(entity, "username", None), "kind": kind,
-                            "about": about, "participants_count": getattr(entity, "participants_count", None)}
+                            "about": about, "participants_count": participants}
                 added = self.store.finish(crawl_id, locator, status="found",
                                           metadata=metadata, links=links)
                 return {"state": "found", "locator": locator, "title": title,

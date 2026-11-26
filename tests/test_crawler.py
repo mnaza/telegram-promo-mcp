@@ -48,8 +48,10 @@ class FakeCrawlClient:
             entity = request.channel
             if entity.id == self.channel.id:
                 return SimpleNamespace(
-                    full_chat=SimpleNamespace(about="See https://t.me/partnergroup",
-                                              linked_chat_id=self.group.id),
+                    full_chat=SimpleNamespace(about="See https://t.me/partnergroup "
+                                                    "and https://t.me/productchannel",
+                                              linked_chat_id=self.group.id,
+                                              participants_count=1500),
                     chats=[self.channel, self.group])
             return SimpleNamespace(full_chat=SimpleNamespace(about="Community", linked_chat_id=None),
                                    chats=[self.group])
@@ -107,6 +109,8 @@ class CrawlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["state"], "found")
         self.assertEqual(first["linked_discussion"], "Partner Group")
         self.assertEqual(first["new_nodes"], 1)
+        self.assertNotIn("@productchannel", first["public_links"])  # Not a link to itself.
+        self.assertEqual(self.store.report(job["crawl_id"])["nodes"][0]["participants_count"], 1500)
         self.assertEqual(self.publications.targets(), [])
         report = self.store.report(job["crawl_id"])
         self.assertEqual(len(report["edges"]), 3)  # Discussion, description and post.
@@ -146,6 +150,14 @@ class CrawlerTests(unittest.IsolatedAsyncioTestCase):
         result = await self.service.next(job["crawl_id"])
         self.assertEqual(result["new_nodes"], 0)
         self.assertEqual(len(self.store.report(job["crawl_id"])["nodes"]), 1)
+
+    async def test_self_link_dropped_when_seeded_by_id(self):
+        job = await self.service.start([str(utils.get_peer_id(self.fake.channel))],
+                                       max_nodes=5, include_recommendations=False)
+        result = await self.service.next(job["crawl_id"])
+        self.assertNotIn("@productchannel", result["public_links"])
+        self.assertNotIn("@productchannel",
+                         [e["destination"] for e in self.store.report(job["crawl_id"])["edges"]])
 
     async def test_duplicate_seeds_do_not_crowd_out_unique_ones(self):
         job = await self.service.start(["@productchannel", "@productchannel", "@partnergroup"],
