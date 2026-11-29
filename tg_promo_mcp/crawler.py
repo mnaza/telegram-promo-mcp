@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 import sqlite3
 import time
 import uuid
@@ -17,47 +16,7 @@ from telethon import errors, functions, types, utils
 from .auth import authorized_client
 from .config import Config
 from .service import entity_kind
-
-
-_USERNAME = r"[A-Za-z0-9_]{5,32}"
-_PUBLIC_LINK = re.compile(
-    rf"(?<![A-Za-z0-9_.])(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/"
-    rf"(?:s/)?(?P<name>{_USERNAME})(?=[/?#\s.,;:!)]|$)", re.IGNORECASE
-)
-_SEED_URL = re.compile(
-    rf"^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/"
-    rf"(?:s/)?(?P<name>{_USERNAME})(?:/\d+)?/?$", re.IGNORECASE
-)
-_RESERVED = {
-    "joinchat", "addstickers", "addemoji", "addtheme", "addlist", "proxy",
-    "socks", "share", "login", "iv", "c", "s", "username", "setlanguage",
-}
-
-
-def normalize_locator(value: str) -> str:
-    value = value.strip()
-    if value.startswith("-") and value[1:].isdigit():
-        return str(int(value))  # A chat ID from an existing dialog.
-    if value.startswith("@"):
-        name = value[1:]
-        if re.fullmatch(_USERNAME, name) and name.lower() not in _RESERVED:
-            return "@" + name.lower()
-    match = _SEED_URL.fullmatch(value)
-    if match and match.group("name").lower() not in _RESERVED:
-        return "@" + match.group("name").lower()
-    raise ValueError("Use @public_username, a public t.me link, or a negative ID from your dialogs")
-
-
-def public_links(text: str) -> list[str]:
-    found = []
-    for match in _PUBLIC_LINK.finditer(text):
-        try:
-            locator = normalize_locator("@" + match.group("name"))
-        except ValueError:
-            continue
-        if locator not in found:
-            found.append(locator)
-    return found
+from .traces import normalize_locator, public_links
 
 
 class CrawlStore:
