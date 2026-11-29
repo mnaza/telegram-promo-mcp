@@ -81,6 +81,12 @@ class FakeTopicClient:
                                               linked_chat_id=self.group.id,
                                               participants_count=1500),
                     chats=[self.channel, self.group])
+            if request.channel.id == self.group.id:
+                # Real Telegram: a discussion group links back to its parent channel.
+                return SimpleNamespace(
+                    full_chat=SimpleNamespace(about="Discussion", linked_chat_id=self.channel.id,
+                                              participants_count=300),
+                    chats=[self.group, self.channel])
             return SimpleNamespace(full_chat=SimpleNamespace(about="Community", linked_chat_id=None,
                                                              participants_count=40),
                                    chats=[request.channel])
@@ -262,6 +268,21 @@ class TopicCrawlTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("@partnergroup", [n["locator"] for n in report["nodes"]])
         self.assertIn(("@otherchat", "@productchannel"),
                       [(e["source"], e["destination"]) for e in report["edges"]])
+
+    async def test_discussion_group_visited_first_samples_itself(self):
+        cid = await self.topic(seeds=("@partnergroup", "@productchannel"))
+        result = await self.service.next(cid, batch=2)
+        [chat] = result["chats"]
+        self.assertEqual(chat["locator"], "@partnergroup")
+        self.assertEqual([m["text"] for m in chat["sample"]], list(reversed(GROUP_TEXTS)))
+        self.assertIsNone(chat["discussion"])
+        self.assertEqual(self.fake.history_calls, [(self.fake.group.id, 15)])
+        self.assertEqual(result["skipped"], [{"locator": "@productchannel", "reason": "duplicate"}])
+        node = self.nodes(cid)["@partnergroup"]
+        self.assertEqual(node["discussion_peer_id"], utils.get_peer_id(self.fake.channel))
+        self.assertNotIn("@productchannel", self.nodes(cid))
+        self.assertNotIn("@productchannel",
+                         [e["destination"] for e in self.store.report(cid)["edges"]])
 
     async def test_private_discussion_falls_back_to_channel_posts(self):
         self.fake.private_group = True

@@ -539,15 +539,20 @@ class CrawlerService:
                 return {"skipped": [{"locator": locator, "reason": "duplicate"}]}
             about = ""
             participants = getattr(entity, "participants_count", None)
-            group = None
+            group = parent = None
+            parent_peer_id = None
             extra: list[tuple[str, str, int]] = []
             if isinstance(entity, types.Channel):
                 full = await client(functions.channels.GetFullChannelRequest(entity))
                 about = getattr(full.full_chat, "about", "") or ""
                 participants = getattr(full.full_chat, "participants_count", None) or participants
                 linked_id = getattr(full.full_chat, "linked_chat_id", None)
-                if linked_id:
+                if linked_id and entity.broadcast:
                     group = next((c for c in full.chats if c.id == linked_id), None)
+                elif linked_id:
+                    # A discussion group links to its parent channel: one node for the pair.
+                    parent = next((c for c in full.chats if c.id == linked_id), None)
+                    parent_peer_id = utils.get_peer_id(types.PeerChannel(linked_id))
                 if entity.broadcast and claimed["include_recommendations"]:
                     extra += await self._recommendations(client, entity)
             elif isinstance(entity, types.Chat):
@@ -566,6 +571,8 @@ class CrawlerService:
             selves = {locator} | _username_locators(entity)
             if source is group:
                 selves |= _username_locators(group)  # The group is part of this chat.
+            if parent is not None:
+                selves |= _username_locators(parent)  # So is the parent channel.
             elif group is not None:
                 extra += [(name, "discussion", 0) for name in _username_locators(group)]
             candidates = [c for c in extra + traces(messages, about, known_people=people(messages))
@@ -577,7 +584,8 @@ class CrawlerService:
                         "about": about, "participants_count": participants, **stats}
             self.store.await_rating(
                 crawl_id, locator, metadata=metadata, candidates=candidates,
-                discussion_peer_id=utils.get_peer_id(group) if source is group else None)
+                discussion_peer_id=utils.get_peer_id(group) if source is group
+                else parent_peer_id)
             return {"chats": [{"locator": locator, "title": title, "kind": kind,
                                "peer_id": peer_id, "participants_count": participants,
                                "about": about[:600],
