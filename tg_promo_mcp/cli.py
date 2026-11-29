@@ -66,6 +66,14 @@ async def allow(config: Config, store: Store, target: str, join: bool = False,
                 await client(functions.channels.JoinChannelRequest(entity))
             except errors.FloodWaitError as exc:
                 raise ValueError(f"Telegram asks to wait {exc.seconds} s before joining") from None
+            except errors.InviteRequestSentError:
+                # The request was sent, so it counts toward the limit; not a member yet.
+                store.record_join(peer_id)
+                print("Join request sent; awaiting approval by the chat admins. "
+                      "Run allow again once you are a member.")
+                return
+            except errors.RPCError as exc:
+                raise ValueError(f"Telegram refused to join: {exc}") from None
             store.record_join(peer_id)
             print("Joined")
         store.add_target(peer_id, title, username, kind)

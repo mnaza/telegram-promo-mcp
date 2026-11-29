@@ -126,5 +126,22 @@ class JoinTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.targets(), [])
 
 
+    async def test_join_request_sent_is_counted_but_not_allowed(self):
+        client = FakeClient(channel(left=True), join_error=errors.InviteRequestSentError(None))
+        peer_id = utils.get_peer_id(client.entity)
+        out = await self.run_allow(client, typed=f"JOIN {peer_id}")
+        self.assertIn("awaiting approval", out)
+        self.assertNotIn("Allowed", out)
+        self.assertEqual([r["peer_id"] for r in self.join_rows()], [peer_id])
+        self.assertEqual(self.store.targets(), [])
+
+    async def test_other_join_errors_are_reported_and_not_recorded(self):
+        client = FakeClient(channel(left=True), join_error=errors.ChannelsTooMuchError(None))
+        peer_id = utils.get_peer_id(client.entity)
+        with self.assertRaisesRegex(ValueError, "Telegram refused to join"):
+            await self.run_allow(client, typed=f"JOIN {peer_id}")
+        self.assertEqual(self.join_rows(), [])
+        self.assertEqual(self.store.targets(), [])
+
 if __name__ == "__main__":
     unittest.main()
