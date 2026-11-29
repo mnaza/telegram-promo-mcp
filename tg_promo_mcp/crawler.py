@@ -291,7 +291,10 @@ class CrawlStore:
             for destination, via, message_id in candidates[:40]:
                 if destination == locator:
                     continue
-                for table in ("crawl_edges", "crawl_candidates"):
+                # A mention may name a person: its edge waits until rate() keeps it.
+                tables = ("crawl_candidates",) if via == "mention" \
+                    else ("crawl_edges", "crawl_candidates")
+                for table in tables:
                     db.execute(f"""INSERT OR IGNORE INTO {table}
                         (crawl_id, source, destination, via, message_id)
                         VALUES (?, ?, ?, ?, ?)""",
@@ -327,6 +330,13 @@ class CrawlStore:
                     added += db.execute("""INSERT OR IGNORE INTO crawl_nodes
                         (crawl_id, locator, depth, status) VALUES (?, ?, ?, 'pending')""",
                         (crawl_id, destination, node["depth"] + 1)).rowcount
+            # Mentions become edges only once they lead to a node of this crawl.
+            db.execute("""INSERT OR IGNORE INTO crawl_edges
+                (crawl_id, source, destination, via, message_id)
+                SELECT crawl_id, source, destination, via, message_id FROM crawl_candidates
+                WHERE crawl_id=? AND source=? AND via='mention' AND destination IN
+                (SELECT locator FROM crawl_nodes WHERE crawl_id=?)""",
+                (crawl_id, locator, crawl_id))
             db.execute("DELETE FROM crawl_candidates WHERE crawl_id=? AND source=?",
                        (crawl_id, locator))
             return {"locator": locator, "score": score, "enqueued": added}

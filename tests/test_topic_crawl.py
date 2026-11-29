@@ -239,6 +239,44 @@ class TopicCrawlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.rate(bad, "@productchannel", 2, "off topic")["enqueued"], 0)
         self.assertEqual(list(self.nodes(bad)), ["@productchannel"])
 
+    async def test_mentions_of_low_rated_chat_leave_no_trace(self):
+        cid = await self.topic()
+        await self.service.next(cid, batch=1)
+        self.store.rate(cid, "@productchannel", 1, "off topic")
+        report = self.store.report(cid)
+        self.assertNotIn("@alice", [n["locator"] for n in report["nodes"]])
+        self.assertNotIn("@alice", [e["destination"] for e in report["edges"]])
+        db = sqlite3.connect(self.path)
+        try:
+            for table in ("crawl_edges", "crawl_candidates"):
+                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table} "
+                                            "WHERE destination='@alice'").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM crawl_nodes "
+                                        "WHERE locator='@alice'").fetchone()[0], 0)
+        finally:
+            db.close()
+        # Other kinds of edges are still recorded.
+        self.assertIn(("@sourcechan", "forward"),
+                      [(e["destination"], e["via"]) for e in report["edges"]])
+
+    async def test_mention_edge_written_when_enqueued(self):
+        cid = await self.topic()
+        await self.service.next(cid, batch=1)
+        before = self.store.report(cid)["edges"]
+        self.assertNotIn("mention", [e["via"] for e in before])
+        self.store.rate(cid, "@productchannel", 8, "on topic")
+        self.assertIn(("@productchannel", "@alice", "mention"),
+                      [(e["source"], e["destination"], e["via"])
+                       for e in self.store.report(cid)["edges"]])
+
+    async def test_mention_of_known_node_kept_even_if_low_rated(self):
+        cid = await self.topic(seeds=("@otherchat", "@partnergroup"))
+        await self.service.next(cid, batch=1)
+        self.store.rate(cid, "@otherchat", 1, "off topic")
+        self.assertIn(("@otherchat", "@partnergroup", "mention"),
+                      [(e["source"], e["destination"], e["via"])
+                       for e in self.store.report(cid)["edges"]])
+
     async def test_person_mention_is_removed(self):
         cid = await self.topic()
         await self.service.next(cid, batch=1)
