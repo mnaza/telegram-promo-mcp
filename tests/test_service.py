@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +23,7 @@ class FakeClient:
                                    datetime.now(timezone.utc), megagroup=True,
                                    access_hash=999, username="partnergroup")
         self.sent: list[tuple[object, str, dict]] = []
+        self.read_calls: list[dict] = []
         self.next_error: Exception | None = None
         self.get_me_error: Exception | None = None
 
@@ -45,6 +46,12 @@ class FakeClient:
     async def get_messages(self, entity, ids=None, limit=None, **kwargs):
         if ids is not None:
             return SimpleNamespace(id=ids) if ids == 42 else None
+        self.read_calls.append(dict(kwargs, limit=limit))
+        if kwargs.get("search"):
+            now = datetime.now(timezone.utc)
+            found = [SimpleNamespace(id=i, date=now - timedelta(days=i), raw_text=f"какой vpn {i}",
+                                     reply_to_msg_id=None) for i in (3, 2, 1)]
+            return found[:limit]
         return [SimpleNamespace(id=42, date=datetime.now(timezone.utc),
                                 raw_text="A relevant post", reply_to_msg_id=None)]
 
@@ -160,6 +167,31 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(draft["peer_id"], int(peer))
         result = await self.service.recent(peer)
         self.assertEqual(result["target"], "Product Channel")
+
+    async def test_search_messages_in_allowed_target(self):
+        self.allow(self.fake.group)
+        result = await self.service.search("@partnergroup", "vpn", limit=2)
+        self.assertEqual(self.fake.read_calls[-1], {"search": "vpn", "offset_id": 0, "limit": 2})
+        self.assertEqual([m["id"] for m in result["messages"]], [3, 2])
+        self.assertEqual(result["next_offset_id"], 2)
+        self.assertNotIn("sender", result["messages"][0])
+        result = await self.service.search("@partnergroup", "vpn", limit=10, since_days=2)
+        self.assertEqual([m["id"] for m in result["messages"]], [1])
+        self.assertIsNone(result["next_offset_id"])
+
+    async def test_search_messages_validation_and_allowlist(self):
+        with self.assertRaisesRegex(ValueError, "not allowed"):
+            await self.service.search("@partnergroup", "vpn")
+        self.allow(self.fake.group)
+        for kwargs in ({"query": " "}, {"query": "x" * 101}, {"query": "vpn", "limit": 51},
+                       {"query": "vpn", "offset_id": -1}, {"query": "vpn", "since_days": 0}):
+            with self.assertRaises(ValueError):
+                await self.service.search("@partnergroup", **kwargs)
+
+    async def test_recent_pages_back_with_offset_id(self):
+        self.allow(self.fake.group)
+        await self.service.recent("@partnergroup", 5, offset_id=100)
+        self.assertEqual(self.fake.read_calls[-1], {"offset_id": 100, "limit": 5})
 
     async def test_revocation_blocks_approved_draft(self):
         self.allow(self.fake.channel)

@@ -65,9 +65,16 @@ def list_targets() -> list[dict[str, Any]]:
 
 @tool()
 async def recent_messages(target: str, limit: int = 10,
-                          thread_id: int | None = None) -> dict[str, Any]:
-    """Read recent context in an allowed group/channel; thread_id reads comments to a channel post."""
-    return await service.recent(target, limit, thread_id)
+                          thread_id: int | None = None, offset_id: int = 0) -> dict[str, Any]:
+    """Read recent context in an allowed group/channel; thread_id reads comments to a channel post; offset_id pages back (messages older than that ID)."""
+    return await service.recent(target, limit, thread_id, offset_id)
+
+
+@tool()
+async def search_messages(target: str, query: str, limit: int = 20, offset_id: int = 0,
+                          since_days: int | None = None) -> dict[str, Any]:
+    """Search messages by keyword in an allowed group/channel (all forum topics), newest first. Read-only. Page with next_offset_id; since_days limits age."""
+    return await service.search(target, query, limit, offset_id, since_days)
 
 
 @tool()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal
 
 from telethon import errors, types, utils
@@ -54,6 +55,11 @@ def entity_kind(entity: Any) -> str:
     raise ValueError("Only channels and groups may be publishing targets; private users are excluded")
 
 
+def _message(msg: Any) -> dict[str, Any]:
+    return {"id": msg.id, "date": msg.date.isoformat() if msg.date else None,
+            "text": (msg.raw_text or "")[:3000], "reply_to_id": msg.reply_to_msg_id}
+
+
 def brief(draft: dict[str, Any]) -> dict[str, Any]:
     return {key: draft[key] for key in (
         "id", "target_title", "peer_id", "kind", "reference_id", "text",
@@ -103,20 +109,47 @@ class PromotionService:
                     "first_name": me.first_name, "allowed_targets": len(self.store.targets())}
 
     async def recent(self, target: str, limit: int = 10,
-                     thread_id: int | None = None) -> dict[str, Any]:
+                     thread_id: int | None = None, offset_id: int = 0) -> dict[str, Any]:
         if not 1 <= limit <= 20:
             raise ValueError("limit must be between 1 and 20")
+        if offset_id < 0:
+            raise ValueError("offset_id must be 0 or a message ID")
         async with self._lock, self.client_factory(self.config) as client:
             entity, allowed = await self._resolve_allowed(client, target)
             if thread_id is not None and (thread_id <= 0 or allowed["kind"] != "channel"):
                 raise ValueError("thread_id requires a channel post ID")
-            kwargs = {"reply_to": thread_id} if thread_id else {}
+            kwargs: dict[str, Any] = {"reply_to": thread_id} if thread_id else {}
+            if offset_id:
+                kwargs["offset_id"] = offset_id
             messages = await client.get_messages(entity, limit=limit, **kwargs)
-            return {"target": allowed["title"], "messages": [
-                {"id": msg.id, "date": msg.date.isoformat() if msg.date else None,
-                 "text": (msg.raw_text or "")[:3000], "reply_to_id": msg.reply_to_msg_id}
-                for msg in messages if msg is not None
-            ]}
+            return {"target": allowed["title"],
+                    "messages": [_message(msg) for msg in messages if msg is not None]}
+
+    async def search(self, target: str, query: str, limit: int = 20, offset_id: int = 0,
+                     since_days: int | None = None) -> dict[str, Any]:
+        """Keyword search inside one allowed chat (all forum topics). Read-only; no authors."""
+        q = query.strip()
+        if not 1 <= len(q) <= 100:
+            raise ValueError("query must be 1-100 characters")
+        if not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50")
+        if offset_id < 0:
+            raise ValueError("offset_id must be 0 or a message ID")
+        if since_days is not None and not 1 <= since_days <= 365:
+            raise ValueError("since_days must be between 1 and 365")
+        async with self._lock, self.client_factory(self.config) as client:
+            entity, allowed = await self._resolve_allowed(client, target)
+            found = [m for m in await client.get_messages(entity, search=q, offset_id=offset_id, limit=limit)
+                     if m is not None]
+        full_page = len(found) == limit
+        if since_days is not None:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=since_days)
+            older = any(m.date and m.date < cutoff for m in found)
+            found = [m for m in found if m.date and m.date >= cutoff]
+            full_page = full_page and not older
+        return {"target": allowed["title"], "query": q,
+                "messages": [_message(m) for m in found],
+                "next_offset_id": found[-1].id if full_page and found else None}
 
     async def prepare(self, target: str, text: str, kind: Kind = "post",
                       reference_message_id: int | None = None,

@@ -63,7 +63,7 @@ class EntrypointTests(unittest.IsolatedAsyncioTestCase):
         server = importlib.import_module("tg_promo_mcp.server")
         names = {tool.name for tool in await server.mcp.list_tools()}
         self.assertEqual(names, {
-            "account_status", "list_targets", "recent_messages", "prepare_publication",
+            "account_status", "list_targets", "recent_messages", "search_messages", "prepare_publication",
             "list_drafts", "view_draft", "publish_next_part", "start_crawl", "crawl_next",
             "crawl_report", "list_crawls", "stop_crawl"})
         self.assertNotIn("approve", " ".join(names))  # Approval stays terminal-only.

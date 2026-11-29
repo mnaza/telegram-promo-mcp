@@ -55,6 +55,7 @@ export TG_API_HASH="ваш_api_hash"
 ## Рабочий цикл
 
 1. Попросите AI‑клиента вызвать `list_targets`, при необходимости `recent_messages`, затем `prepare_publication`. Например: «Подготовь короткое объявление о запуске для @my_product_channel». Для комментария укажите `kind="comment"` и ID поста канала в `reference_message_id`; для ответа в группе — `kind="reply"` и ID сообщения или стартового сообщения темы форума.
+   Чтобы найти обсуждения по теме в разрешённом чате, есть `search_messages(target, query, limit, offset_id, since_days)`: поиск по словам по всем темам форума, только чтение, без авторов; листать дальше — `offset_id = next_offset_id`. `recent_messages` тоже принимает `offset_id`, чтобы листать назад.
 2. В терминале выполните `.venv/bin/tg-promo show ID`, затем `.venv/bin/tg-promo approve ID`. Команда показывает полный текст и требует набрать `APPROVE ID`.
 3. Попросите AI‑клиента вызвать `publish_next_part` с тем же ID. Инструмент отправляет ровно **одно** сообщение за вызов. Для длинной статьи повторяйте его, пока статус не станет `sent`; прогресс виден через `view_draft`.
 
