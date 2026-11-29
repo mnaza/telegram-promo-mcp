@@ -109,7 +109,9 @@ async def start_crawl(seeds: list[str] | None = None, include_joined: bool = Fal
     """Start a bounded spider from public usernames/links or your joined dialogs. No joining or posting.
 
     With `topic` the AI rates chats with rate_chat: chats rated min_score or higher are
-    explored further. `keywords` (up to 10) add seeds from public search.
+    explored further. `keywords` (up to 10) add seeds found by searching public chats by
+    name and messages in the user's own chats (including private groups the user is in);
+    samples of those chats are then shown to the AI.
     Recommendations default to off in topic mode and on otherwise."""
     return await crawler.start(seeds or [], include_joined, max_depth, max_nodes,
                                recent_limit, include_recommendations, topic=topic,
