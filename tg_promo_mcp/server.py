@@ -122,8 +122,9 @@ async def crawl_next(crawl_id: str, batch: int = 3) -> dict[str, Any]:
     """Inspect up to `batch` (1-5, default 3) chats and return progress.
 
     In topic mode `chats` each carry an anonymised `sample` of recent messages. Call
-    rate_chat for every returned chat, then call crawl_next again until state is done;
-    `needs_rating` lists chats still to rate. `skipped` is a list of objects with a
+    rate_chat for every returned chat, then call crawl_next again until state is done.
+    State `needs_rating` means chats are still to rate: `locators` lists them and
+    `retry_after_seconds` says when the oldest unrated one is visited again. `skipped` is a list of objects with a
     `reason` (and `locator`, except for people). Short waits (up to 30 s, at most 60 s
     per call) are handled inside the call; longer ones return `wait` with
     retry_after_seconds."""
@@ -134,7 +135,8 @@ async def crawl_next(crawl_id: str, batch: int = 3) -> dict[str, Any]:
 def rate_chat(crawl_id: str, locator: str, score: int, reason: str) -> dict[str, Any]:
     """Rate a chat returned by crawl_next: an integer 0-10 for how much people discuss the
     topic in this chat now (not just how related it is). 6 or more means worth exploring
-    from. `reason` is at most 300 characters."""
+    from. `reason` is at most 300 characters. In `reason`, do not quote messages or
+    name people."""
     return crawl_store.rate(crawl_id, locator, score, reason)
 
 
