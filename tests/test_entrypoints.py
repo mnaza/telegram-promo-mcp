@@ -65,9 +65,16 @@ class EntrypointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(names, {
             "account_status", "list_targets", "recent_messages", "prepare_publication",
             "list_drafts", "view_draft", "publish_next_part", "start_crawl", "crawl_next",
-            "crawl_report", "list_crawls", "stop_crawl"})
+            "crawl_report", "list_crawls", "stop_crawl", "rate_chat"})
         self.assertNotIn("approve", " ".join(names))  # Approval stays terminal-only.
 
+    async def test_rate_chat_errors_are_visible(self):
+        from mcp.server.mcpserver.exceptions import ToolError
+        sys.modules.pop("tg_promo_mcp.server", None)
+        server = importlib.import_module("tg_promo_mcp.server")
+        with self.assertRaisesRegex(ToolError, "score"):
+            await server.mcp.call_tool("rate_chat", {
+                "crawl_id": "x", "locator": "@a", "score": 11, "reason": "r"})
 
     async def test_server_reports_anticipated_errors_to_client(self):
         from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError

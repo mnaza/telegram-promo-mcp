@@ -100,26 +100,49 @@ async def publish_next_part(draft_id: str) -> dict[str, Any]:
 
 
 @tool()
-async def start_crawl(seeds: list[str], include_joined: bool = False,
+async def start_crawl(seeds: list[str] | None = None, include_joined: bool = False,
                       max_depth: int = 2, max_nodes: int = 30,
                       recent_limit: int = 5,
-                      include_recommendations: bool = True) -> dict[str, Any]:
-    """Start a bounded spider from public usernames/links or your joined group/channel dialogs. No joining or posting."""
-    return await crawler.start(seeds, include_joined, max_depth, max_nodes,
-                               recent_limit, include_recommendations)
+                      include_recommendations: bool | None = None,
+                      topic: str | None = None, keywords: list[str] | None = None,
+                      min_score: int = 6, sample_size: int = 15) -> dict[str, Any]:
+    """Start a bounded spider from public usernames/links or your joined dialogs. No joining or posting.
+
+    With `topic` the AI rates chats with rate_chat: chats rated min_score or higher are
+    explored further. `keywords` (up to 10) add seeds from public search.
+    Recommendations default to off in topic mode and on otherwise."""
+    return await crawler.start(seeds or [], include_joined, max_depth, max_nodes,
+                               recent_limit, include_recommendations, topic=topic,
+                               keywords=keywords or [], min_score=min_score,
+                               sample_size=sample_size)
 
 
 @tool()
-async def crawl_next(crawl_id: str) -> dict[str, Any]:
-    """Inspect one channel/group, follow public links and linked discussions, and return progress."""
-    return await crawler.next(crawl_id)
+async def crawl_next(crawl_id: str, batch: int = 3) -> dict[str, Any]:
+    """Inspect up to `batch` (1-5, default 3) chats and return progress.
+
+    In topic mode `chats` each carry an anonymised `sample` of recent messages. Call
+    rate_chat for every returned chat, then call crawl_next again until state is done;
+    `needs_rating` lists chats still to rate. `skipped` is a list of objects with a
+    `reason` (and `locator`, except for people). Short waits (up to 30 s, at most 60 s
+    per call) are handled inside the call; longer ones return `wait` with
+    retry_after_seconds."""
+    return await crawler.next(crawl_id, batch)
+
+
+@tool()
+def rate_chat(crawl_id: str, locator: str, score: int, reason: str) -> dict[str, Any]:
+    """Rate a chat returned by crawl_next: an integer 0-10 for how much people discuss the
+    topic in this chat now (not just how related it is). 6 or more means worth exploring
+    from. `reason` is at most 300 characters."""
+    return crawl_store.rate(crawl_id, locator, score, reason)
 
 
 @tool()
 def crawl_report(crawl_id: str, query: str = "", edge_offset: int = 0,
-                 edge_limit: int = 200) -> dict[str, Any]:
-    """Show discovered channels/groups and link sources; query filters titles and descriptions."""
-    return crawl_store.report(crawl_id, query, edge_offset, edge_limit)
+                 edge_limit: int = 200, min_score: int | None = None) -> dict[str, Any]:
+    """Show discovered channels/groups and link sources; query filters titles and descriptions; min_score keeps only chats rated at least that."""
+    return crawl_store.report(crawl_id, query, edge_offset, edge_limit, min_score)
 
 
 @tool()
