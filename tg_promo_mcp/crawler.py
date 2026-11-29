@@ -20,6 +20,9 @@ from .service import entity_kind
 from .traces import activity, normalize_locator, people, public_links, sample, traces
 
 MAX_BATCH = 5
+MAX_KEYWORDS = 10
+KEYWORD_SEARCH_LIMIT = 10  # contacts.Search results per keyword.
+KEYWORD_MESSAGE_LIMIT = 20  # Global message search hits per keyword.
 MAX_IN_CALL_WAIT = 30  # Longer waits go back to the agent as state "wait".
 IN_CALL_WAIT_BUDGET = 60  # Total sleep per call, so one call cannot hang for long.
 
@@ -27,6 +30,33 @@ IN_CALL_WAIT_BUDGET = 60  # Total sleep per call, so one call cannot hang for lo
 def _username_locators(entity: Any) -> set[str]:
     username = getattr(entity, "username", None)
     return {"@" + username.lower()} if username else set()
+
+
+def _chat_locator(entity: Any) -> str | None:
+    """@username or numeric peer id of a channel or group; None for anything else."""
+    try:
+        entity_kind(entity)
+    except ValueError:
+        return None
+    if getattr(entity, "username", None):
+        return "@" + entity.username.lower()
+    return str(utils.get_peer_id(entity))
+
+
+async def _keyword_seeds(client: Any, keywords: list[str], limit: int) -> list[str]:
+    """Chats found by public search and by global search in the user's own chats."""
+    found: list[str] = []
+    for kw in keywords:
+        result = await client(functions.contacts.SearchRequest(q=kw, limit=KEYWORD_SEARCH_LIMIT))
+        chats = list(result.chats)
+        async for msg in client.iter_messages(None, search=kw, limit=KEYWORD_MESSAGE_LIMIT):
+            chats.append(msg.chat if getattr(msg, "chat", None) is not None
+                         else await msg.get_chat())
+        for chat in chats:
+            locator = _chat_locator(chat)
+            if locator and locator not in found:
+                found.append(locator)
+    return found[:limit]
 
 
 class CrawlStore:
@@ -397,24 +427,33 @@ class CrawlerService:
                     min_score: int = 6, sample_size: int = 15) -> dict[str, Any]:
         if include_recommendations is None:
             include_recommendations = topic is None
-        if not seeds and not include_joined:
-            raise ValueError("Provide seeds or set include_joined=True")
+        if keywords:
+            keywords = [k.strip() for k in keywords]
+            if topic is None:
+                raise ValueError("keywords need a topic")
+            if len(keywords) > MAX_KEYWORDS or any(
+                    not 2 <= len(k) <= 64 for k in keywords):
+                raise ValueError(f"Provide 1-{MAX_KEYWORDS} keywords of 2-64 characters")
+        if not seeds and not include_joined and not keywords:
+            raise ValueError("Provide seeds, keywords or set include_joined=True")
         normalized = list(dict.fromkeys(normalize_locator(s) for s in seeds))
         if len(normalized) > max_nodes:
             raise ValueError("Too many seeds for max_nodes")
-        if include_joined:
+        if include_joined or keywords:
             async with self._lock, self.client_factory(self.config) as client:
-                for dialog in await client.get_dialogs(limit=100):
-                    entity = dialog.entity
-                    try:
-                        entity_kind(entity)
-                    except ValueError:
-                        continue  # Never crawl private user conversations.
-                    locator = ("@" + entity.username.lower()) if getattr(entity, "username", None) \
-                        else str(utils.get_peer_id(entity))
-                    normalized.append(locator)
-                    if len(set(normalized)) >= max_nodes:
-                        break
+                if include_joined:
+                    for dialog in await client.get_dialogs(limit=100):
+                        locator = _chat_locator(dialog.entity)
+                        if locator is None:
+                            continue  # Never crawl private user conversations.
+                        normalized.append(locator)
+                        if len(set(normalized)) >= max_nodes:
+                            break
+                if keywords:
+                    found = await _keyword_seeds(client, keywords, max_nodes)
+                    if not found and not normalized:
+                        raise ValueError("No chats found for these keywords")
+                    normalized.extend(found)
         seeds = list(dict.fromkeys(normalized))[:max_nodes]
         crawl_id = self.store.start(seeds, max_depth, max_nodes,
                                     recent_limit, include_recommendations,

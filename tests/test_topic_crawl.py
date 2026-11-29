@@ -56,6 +56,10 @@ class FakeTopicClient:
         self.next_error = None
         self.entity_calls: list[str] = []
         self.history_calls: list[tuple[int, int]] = []
+        self.search_results = SimpleNamespace(chats=[], users=[])
+        self.search_messages: list = []
+        self.search_requests: list[tuple[str, int]] = []
+        self.message_searches: list[tuple[str, int]] = []
         self.by_name = {"@" + e.username: e for e in
                         (self.channel, self.group, self.other, self.source, self.alice)}
 
@@ -80,9 +84,18 @@ class FakeTopicClient:
             return SimpleNamespace(full_chat=SimpleNamespace(about="Community", linked_chat_id=None,
                                                              participants_count=40),
                                    chats=[request.channel])
+        if isinstance(request, functions.contacts.SearchRequest):
+            self.search_requests.append((request.q, request.limit))
+            return self.search_results
         if isinstance(request, functions.channels.GetChannelRecommendationsRequest):
             raise AssertionError("Recommendations are off by default in topic crawls")
         raise AssertionError("Unexpected request")
+
+    async def iter_messages(self, entity, search=None, limit=None):
+        assert entity is None
+        self.message_searches.append((search, limit))
+        for msg in self.search_messages:
+            yield msg
 
     async def get_messages(self, entity, limit):
         self.history_calls.append((entity.id, limit))
@@ -143,6 +156,43 @@ class TopicCrawlTests(unittest.IsolatedAsyncioTestCase):
 
     def nodes(self, crawl_id):
         return {n["locator"]: n for n in self.store.report(crawl_id)["nodes"]}
+
+    async def test_keyword_search_seeds_public_and_joined_chats(self):
+        pychat = channel(901, "Py Chat", "PyChat", megagroup=True)
+        self.fake.search_results = SimpleNamespace(chats=[pychat], users=[self.fake.alice])
+        joined = channel(555, "Joined", None, megagroup=True)
+        private = types.User(7, access_hash=7, first_name="Eve")
+        self.fake.search_messages = [SimpleNamespace(chat=joined), SimpleNamespace(chat=private),
+                                     SimpleNamespace(chat=pychat)]
+        job = await self.service.start([], topic="python", keywords=["  python  "])
+        self.assertEqual(job["seeds"], 2)
+        self.assertEqual(set(self.nodes(job["crawl_id"])),
+                         {"@pychat", str(utils.get_peer_id(joined))})
+        self.assertEqual(self.fake.search_requests, [("python", 10)])
+        self.assertEqual(self.fake.message_searches, [("python", 20)])
+
+    async def test_keyword_seeds_follow_explicit_seeds_and_fetch_missing_chat(self):
+        pychat = channel(901, "Py Chat", "pychat", megagroup=True)
+        self.fake.search_results = SimpleNamespace(chats=[pychat], users=[])
+        fetched = SimpleNamespace(chat=None, get_chat=None)
+
+        async def get_chat():
+            return pychat
+        fetched.get_chat = get_chat
+        self.fake.search_messages = [fetched]
+        job = await self.service.start(["@productchannel"], topic="python", keywords=["python"])
+        self.assertEqual(set(self.nodes(job["crawl_id"])), {"@productchannel", "@pychat"})
+
+    async def test_keywords_validation(self):
+        for keywords, topic in ((["kw%d" % i for i in range(11)], "t"), (["x"], "t"),
+                                (["x" * 65], "t"), (["python"], None)):
+            with self.assertRaises(ValueError):
+                await self.service.start([], topic=topic, keywords=keywords)
+        self.assertEqual(self.connections, 0)
+
+    async def test_keywords_without_results_fail(self):
+        with self.assertRaisesRegex(ValueError, "No chats found for these keywords"):
+            await self.service.start([], topic="t", keywords=["python"])
 
     async def test_topic_visit_returns_anonymous_sample_and_waits_for_rating(self):
         cid = await self.topic()
