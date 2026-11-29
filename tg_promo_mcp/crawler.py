@@ -592,11 +592,11 @@ class CrawlerService:
             if source is group:
                 selves |= _username_locators(group)  # The group is part of this chat.
                 selves.add(str(utils.get_peer_id(group)))
+            elif group is not None:
+                extra += [(name, "discussion", 0) for name in _username_locators(group)]
             if parent_peer_id is not None:
                 selves |= _username_locators(parent)  # So is the parent channel.
                 selves.add(str(parent_peer_id))
-            elif group is not None:
-                extra += [(name, "discussion", 0) for name in _username_locators(group)]
             candidates = [c for c in extra + traces(messages, about, known_people=people(messages))
                           if c[0] not in selves]
             stats = activity(messages, datetime.now(timezone.utc))

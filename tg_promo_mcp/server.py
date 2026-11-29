@@ -124,8 +124,8 @@ async def crawl_next(crawl_id: str, batch: int = 3) -> dict[str, Any]:
     In topic mode `chats` each carry an anonymised `sample` of recent messages. Call
     rate_chat for every returned chat, then call crawl_next again until state is done.
     State `needs_rating` means chats are still to rate: `locators` lists them and
-    `retry_after_seconds` says when the oldest unrated one is visited again. `skipped` is a list of objects with a
-    `reason` (and `locator`, except for people). Short waits (up to 30 s, at most 60 s
+    `retry_after_seconds` says when the oldest unrated one is visited again. `skipped`
+    is a list of objects with a `reason` (and `locator`, except for people). Short waits (up to 30 s, at most 60 s
     per call) are handled inside the call; longer ones return `wait` with
     retry_after_seconds."""
     return await crawler.next(crawl_id, batch)
