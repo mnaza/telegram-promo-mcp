@@ -87,7 +87,7 @@ class TraceTests(unittest.TestCase):
         user = msg(4, fwd_from=SimpleNamespace(from_id=types.PeerUser(7), from_name=None),
                    forward=SimpleNamespace(chat=None))
         out = traces([pub, priv, hidden, user])
-        self.assertEqual(out, [("@news", "forward", 1), ("-1000000000006", "forward", 2)])
+        self.assertEqual(out, [("@news", "forward", 1)])  # No username: skipped.
 
     def test_traces_description_and_hidden_urls(self):
         url = types.MessageEntityTextUrl(0, 4, "https://t.me/other_chat")

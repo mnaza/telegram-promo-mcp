@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from telethon import types, utils
+from telethon import types
 
 _USERNAME = r"[A-Za-z0-9_]{5,32}"
 _PUBLIC_LINK = re.compile(
@@ -134,7 +134,7 @@ def _forward_source(message) -> str | None:
     username = getattr(chat, "username", None)
     if username:  # Telegram's own data, so no length check (old usernames can be 4 chars).
         return "@" + username.lower()
-    return str(utils.get_peer_id(from_id))
+    return None  # A chat without a public name cannot be visited.
 
 
 def traces(messages: list, about: str = "",
