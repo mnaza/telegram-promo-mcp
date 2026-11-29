@@ -25,6 +25,7 @@ KEYWORD_SEARCH_LIMIT = 10  # contacts.Search results per keyword.
 KEYWORD_MESSAGE_LIMIT = 20  # Global message search hits per keyword.
 MAX_IN_CALL_WAIT = 30  # Longer waits go back to the agent as state "wait".
 IN_CALL_WAIT_BUDGET = 60  # Total sleep per call, so one call cannot hang for long.
+STALE_RATING_SECONDS = 900  # An unrated visit older than this is visited again.
 
 
 def _username_locators(entity: Any) -> set[str]:
@@ -171,15 +172,20 @@ class CrawlStore:
                 # A rating that never came (agent gone) must not block the crawl forever.
                 db.execute("""UPDATE crawl_nodes SET status='pending', visited_at=NULL
                     WHERE crawl_id=? AND status='awaiting_rating' AND visited_at<?""",
-                    (crawl_id, now - 900))
-                unrated = [r["locator"] for r in db.execute(
-                    "SELECT locator FROM crawl_nodes WHERE crawl_id=? AND status='awaiting_rating' "
-                    "ORDER BY visited_at, locator", (crawl_id,))]
+                    (crawl_id, now - STALE_RATING_SECONDS))
+                rows = db.execute(
+                    "SELECT locator, visited_at FROM crawl_nodes WHERE crawl_id=? "
+                    "AND status='awaiting_rating' ORDER BY visited_at, locator",
+                    (crawl_id,)).fetchall()
+                unrated = [r["locator"] for r in rows]
                 has_pending = db.execute("SELECT 1 FROM crawl_nodes WHERE crawl_id=? "
                                          "AND status='pending'", (crawl_id,)).fetchone()
                 if unrated and ((max_unrated is not None and len(unrated) >= max_unrated)
                                 or not has_pending):
-                    return {"state": "needs_rating", "locators": unrated}
+                    # When the oldest unrated chat goes stale and can be visited again.
+                    stale_in = rows[0]["visited_at"] + STALE_RATING_SECONDS - now
+                    return {"state": "needs_rating", "locators": unrated,
+                            "retry_after_seconds": max(1, stale_in)}
             if now < crawl["next_allowed_at"]:
                 return {"state": "wait", "retry_after_seconds": crawl["next_allowed_at"] - now}
             # A crashed process may have been inspecting a node. Mark it for review.

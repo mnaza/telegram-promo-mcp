@@ -138,6 +138,19 @@ class TopicStoreTests(unittest.TestCase):
         self.assertEqual(res["state"], "needs_rating")
         self.assertEqual(res["locators"], [node["locator"]])
 
+    def test_needs_rating_says_when_oldest_goes_stale(self):
+        cid = self.topic_crawl()
+        node = self.claim_await(cid)
+        self.sql("UPDATE crawl_nodes SET visited_at=? WHERE locator=?",
+                 int(time.time()) - 600, node["locator"])
+        self.reopen_slot(cid)
+        res = self.store.claim(cid)
+        self.assertEqual(res["state"], "needs_rating")
+        self.assertIn(res["retry_after_seconds"], range(298, 301))
+        self.sql("UPDATE crawl_nodes SET visited_at=? WHERE locator=?",
+                 int(time.time()) - 899, node["locator"])
+        self.assertEqual(self.store.claim(cid)["retry_after_seconds"], 1)
+
     def test_drop_person_frees_slot(self):
         cid = self.topic_crawl(max_nodes=2)
         self.claim_await(cid, [("@alice1", "message", 1)])

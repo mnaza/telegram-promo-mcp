@@ -371,6 +371,7 @@ class TopicCrawlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["state"], "needs_rating")
         self.assertEqual(sorted(result["locators"]),
                          ["@otherchat", "@productchannel", "@sourcechan"])
+        self.assertIn(result["retry_after_seconds"], range(898, 901))
         self.assertEqual(len(self.fake.entity_calls), calls)
         self.assertEqual(self.connections, connections)
         with self.assertRaises(ValueError):
