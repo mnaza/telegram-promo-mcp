@@ -189,6 +189,14 @@ class TopicCrawlTests(unittest.IsolatedAsyncioTestCase):
         job = await self.service.start(["@productchannel"], topic="python", keywords=["python"])
         self.assertEqual(set(self.nodes(job["crawl_id"])), {"@productchannel", "@pychat"})
 
+    async def test_keywords_deduplicated_before_count_check(self):
+        pychat = channel(901, "Py Chat", "pychat", megagroup=True)
+        self.fake.search_results = SimpleNamespace(chats=[pychat], users=[])
+        keywords = ["Python", " python "] + ["kw%02d" % i for i in range(9)] + ["KW00"]
+        await self.service.start([], topic="python", keywords=keywords)
+        self.assertEqual([q for q, _ in self.fake.search_requests],
+                         ["Python"] + ["kw%02d" % i for i in range(9)])
+
     async def test_keywords_validation(self):
         for keywords, topic in ((["kw%d" % i for i in range(11)], "t"), (["x"], "t"),
                                 (["x" * 65], "t"), (["python"], None)):

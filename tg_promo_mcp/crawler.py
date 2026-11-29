@@ -444,7 +444,11 @@ class CrawlerService:
         if include_recommendations is None:
             include_recommendations = topic is None
         if keywords:
-            keywords = [k.strip() for k in keywords]
+            # Same keyword in another case is one search, and one of the ten.
+            unique: dict[str, str] = {}
+            for keyword in keywords:
+                unique.setdefault(keyword.strip().casefold(), keyword.strip())
+            keywords = list(unique.values())
             if topic is None:
                 raise ValueError("keywords need a topic")
             if len(keywords) > MAX_KEYWORDS or any(
