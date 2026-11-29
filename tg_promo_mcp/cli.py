@@ -5,12 +5,13 @@ import asyncio
 import os
 import sys
 
-from telethon import utils
+from telethon import errors, functions, types, utils
 
 from .auth import authorized_client, new_client
 from .config import Config, load_config
 from .service import brief, entity_kind
 from .store import Store
+from .traces import normalize_locator
 
 
 async def login(config: Config, phone: str | None) -> None:
@@ -36,13 +37,37 @@ async def dialogs(config: Config, limit: int) -> None:
             print(f"{utils.get_peer_id(dialog.entity):>16}  {kind:7}  {dialog.name}")
 
 
-async def allow(config: Config, store: Store, target: str) -> None:
-    async with authorized_client(config) as client:
+async def allow(config: Config, store: Store, target: str, join: bool = False,
+                client_factory=authorized_client) -> None:
+    if join:
+        try:
+            locator = normalize_locator(target)
+        except ValueError:
+            locator = ""
+        if not locator.startswith("@"):
+            raise ValueError("--join needs a public @username or t.me link")
+        target = locator
+    async with client_factory(config) as client:
         entity = await client.get_entity(int(target) if target.lstrip("-").isdigit() else target)
         kind = entity_kind(entity)
         peer_id = utils.get_peer_id(entity)
         title = getattr(entity, "title", str(peer_id))
         username = getattr(entity, "username", None)
+        if join and isinstance(entity, types.Channel) and entity.left:
+            full = await client(functions.channels.GetFullChannelRequest(entity))
+            print(f"Title: {title}\nKind: {kind}\n"
+                  f"Participants: {getattr(full.full_chat, 'participants_count', None)}")
+            expected = f"JOIN {peer_id}"
+            if input(f"Type '{expected}' to join: ") != expected:
+                print("Cancelled")
+                return
+            store.reserve_join()
+            try:
+                await client(functions.channels.JoinChannelRequest(entity))
+            except errors.FloodWaitError as exc:
+                raise ValueError(f"Telegram asks to wait {exc.seconds} s before joining") from None
+            store.record_join(peer_id)
+            print("Joined")
         store.add_target(peer_id, title, username, kind)
         print(f"Allowed {title!r} ({kind}, id={peer_id})")
 
@@ -71,6 +96,8 @@ def main() -> None:
     available.add_argument("--limit", type=int, default=50)
     add = sub.add_parser("allow", help="Allow a group/channel by @username or dialog ID")
     add.add_argument("target")
+    add.add_argument("--join", action="store_true",
+                     help="Join the chat first (typed confirmation, 5 per 24 hours)")
     remove = sub.add_parser("remove", help="Revoke a target ID without erasing history")
     remove.add_argument("peer_id", type=int)
     sub.add_parser("targets", help="Show allowed publishing targets")
@@ -96,7 +123,7 @@ def main() -> None:
                 raise ValueError("limit must be between 1 and 100")
             asyncio.run(dialogs(config, args.limit))
         elif args.command == "allow":
-            asyncio.run(allow(config, store, args.target))
+            asyncio.run(allow(config, store, args.target, args.join))
         elif args.command == "remove":
             print("Revoked" if store.remove_target(args.peer_id) else "Target was not active")
         elif args.command == "targets":

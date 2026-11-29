@@ -17,11 +17,13 @@ class PublishBlocked(ValueError):
 
 class Store:
     def __init__(self, path: Path, *, min_interval: int = 30,
-                 target_daily_limit: int = 12, global_daily_limit: int = 60):
+                 target_daily_limit: int = 12, global_daily_limit: int = 60,
+                 join_daily_limit: int = 5):
         self.path = path
         self.min_interval = min_interval
         self.target_daily_limit = target_daily_limit
         self.global_daily_limit = global_daily_limit
+        self.join_daily_limit = join_daily_limit
         path.parent.mkdir(parents=True, exist_ok=True)
         old_mask = os.umask(0o077)
         try:
@@ -49,6 +51,10 @@ class Store:
                         sent_at INTEGER NOT NULL, message_id INTEGER NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS sends_by_target ON sends(peer_id, sent_at);
+                    CREATE TABLE IF NOT EXISTS joins (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        peer_id INTEGER NOT NULL, joined_at INTEGER NOT NULL
+                    );
                 """)
         finally:
             os.umask(old_mask)
@@ -74,6 +80,18 @@ class Store:
                   title=excluded.title, username=excluded.username,
                   kind=excluded.kind, active=1""",
                 (peer_id, title, username, kind, int(time.time())))
+
+    def reserve_join(self) -> None:
+        with self._db() as db:
+            count = db.execute("SELECT COUNT(*) FROM joins WHERE joined_at>?",
+                               (int(time.time()) - 86400,)).fetchone()[0]
+        if count >= self.join_daily_limit:
+            raise ValueError(f"Join limit reached: {self.join_daily_limit} per 24 hours")
+
+    def record_join(self, peer_id: int) -> None:
+        with self._db() as db:
+            db.execute("INSERT INTO joins(peer_id, joined_at) VALUES(?, ?)",
+                       (peer_id, int(time.time())))
 
     def remove_target(self, peer_id: int) -> bool:
         with self._db() as db:
