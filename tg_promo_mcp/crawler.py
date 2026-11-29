@@ -7,16 +7,26 @@ import os
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Awaitable, Callable, Iterator
 
 from telethon import errors, functions, types, utils
 
 from .auth import authorized_client
 from .config import Config
 from .service import entity_kind
-from .traces import normalize_locator, public_links
+from .traces import activity, normalize_locator, people, public_links, sample, traces
+
+MAX_BATCH = 5
+MAX_IN_CALL_WAIT = 30  # Longer waits go back to the agent as state "wait".
+IN_CALL_WAIT_BUDGET = 60  # Total sleep per call, so one call cannot hang for long.
+
+
+def _username_locators(entity: Any) -> set[str]:
+    username = getattr(entity, "username", None)
+    return {"@" + username.lower()} if username else set()
 
 
 class CrawlStore:
@@ -163,6 +173,14 @@ class CrawlStore:
             if topic_mode:
                 result.update(topic=crawl["topic"], sample_size=crawl["sample_size"])
             return result
+
+    def settings(self, crawl_id: str) -> dict[str, Any]:
+        with self._db() as db:
+            crawl = db.execute("SELECT topic, min_score FROM crawls WHERE id=?",
+                               (crawl_id,)).fetchone()
+            if crawl is None:
+                raise ValueError("Crawl not found")
+            return dict(crawl)
 
     def has_ready_node(self, crawl_id: str) -> bool:
         """True if claim() would hand out a node now (no state is changed)."""
@@ -363,16 +381,22 @@ class CrawlStore:
 
 class CrawlerService:
     def __init__(self, config: Config, store: CrawlStore,
-                 client_factory: Callable[[Config], Any] = authorized_client):
+                 client_factory: Callable[[Config], Any] = authorized_client,
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
         self.config = config
         self.store = store
         self.client_factory = client_factory
+        self.sleep = sleep
         self._lock = asyncio.Lock()
 
     async def start(self, seeds: list[str], include_joined: bool = False,
                     max_depth: int = 2, max_nodes: int = 30,
                     recent_limit: int = 5,
-                    include_recommendations: bool = True) -> dict[str, Any]:
+                    include_recommendations: bool | None = None, *,
+                    topic: str | None = None, keywords: list[str] | None = None,
+                    min_score: int = 6, sample_size: int = 15) -> dict[str, Any]:
+        if include_recommendations is None:
+            include_recommendations = topic is None
         if not seeds and not include_joined:
             raise ValueError("Provide seeds or set include_joined=True")
         normalized = list(dict.fromkeys(normalize_locator(s) for s in seeds))
@@ -393,87 +417,223 @@ class CrawlerService:
                         break
         seeds = list(dict.fromkeys(normalized))[:max_nodes]
         crawl_id = self.store.start(seeds, max_depth, max_nodes,
-                                    recent_limit, include_recommendations)
+                                    recent_limit, include_recommendations,
+                                    topic=topic, min_score=min_score, sample_size=sample_size)
         return {"crawl_id": crawl_id, "seeds": len(seeds),
-                "max_depth": max_depth, "max_nodes": max_nodes}
+                "max_depth": max_depth, "max_nodes": max_nodes,
+                "topic": self.store.settings(crawl_id)["topic"]}
 
-    async def next(self, crawl_id: str) -> dict[str, Any]:
+    async def next(self, crawl_id: str, batch: int = 1) -> dict[str, Any]:
+        settings = self.store.settings(crawl_id)
+        if settings["topic"] is not None:
+            return await self._next_topic(crawl_id, settings, batch)
+        claimed = None
         if not self.store.has_ready_node(crawl_id):
             # Waiting, finished or stopped: answer without connecting to Telegram.
-            return self.store.claim(crawl_id)
-        async with self._lock, self.client_factory(self.config) as client:
             claimed = self.store.claim(crawl_id)
             if claimed["state"] != "node":
                 return claimed
-            locator = claimed["locator"]
-            try:
-                entity = await client.get_entity(int(locator) if locator.startswith("-") else locator)
-                if isinstance(entity, types.User):
-                    self.store.finish(crawl_id, locator, status="skipped",
-                                      error="Private user, not a channel or group")
-                    return {"state": "skipped", "locator": locator}
-                kind = entity_kind(entity)
-                title = getattr(entity, "title", locator)
-                about = ""
-                participants = getattr(entity, "participants_count", None)
-                linked: str | None = None
-                links: list[tuple[str, str, int]] = []
-                if isinstance(entity, types.Channel):
-                    full = await client(functions.channels.GetFullChannelRequest(entity))
-                    about = getattr(full.full_chat, "about", "") or ""
-                    # Channel entities omit the count; the full channel info has it.
-                    participants = getattr(full.full_chat, "participants_count", None) or participants
-                    linked_id = getattr(full.full_chat, "linked_chat_id", None)
-                    if linked_id:
-                        linked_entity = next((c for c in full.chats if c.id == linked_id), None)
-                        if linked_entity:
-                            linked = getattr(linked_entity, "title", None)
-                            username = getattr(linked_entity, "username", None)
-                            if username:
-                                links.append((normalize_locator("@" + username), "discussion", 0))
-                    if entity.broadcast and claimed["include_recommendations"]:
+            # Became ready meanwhile and is now claimed, so it must be visited.
+        async with self._lock, self.client_factory(self.config) as client:
+            if claimed is None:
+                claimed = self.store.claim(crawl_id)
+                if claimed["state"] != "node":
+                    return claimed
+            return await self._visit_legacy(client, claimed)
+
+    async def _next_topic(self, crawl_id: str, settings: dict[str, Any],
+                          batch: int) -> dict[str, Any]:
+        if not 1 <= batch <= MAX_BATCH:
+            raise ValueError(f"batch must be between 1 and {MAX_BATCH}")
+        result: dict[str, Any] = {"state": "chats", "topic": settings["topic"],
+                                  "min_score": settings["min_score"],
+                                  "chats": [], "skipped": [], "errors": []}
+        visits = slept = 0
+        async with self._lock, AsyncExitStack() as stack:
+            client = None  # Connect only once a node is claimed, and then visit it.
+            while visits < batch:
+                claimed = self.store.claim(crawl_id, max_unrated=batch)
+                if claimed["state"] == "node":
+                    if client is None:
                         try:
-                            recommended = await client(
-                                functions.channels.GetChannelRecommendationsRequest(entity))
-                            for candidate in recommended.chats[:5]:
-                                username = getattr(candidate, "username", None)
-                                if isinstance(candidate, types.Channel) and username:
-                                    links.append((normalize_locator("@" + username),
-                                                  "recommendation", 0))
-                        except (errors.FloodWaitError, errors.SlowModeWaitError):
+                            client = await stack.enter_async_context(
+                                self.client_factory(self.config))
+                        except BaseException:
+                            self.store.postpone(crawl_id, claimed["locator"], 1)
                             raise
-                        except errors.RPCError:
-                            pass  # Recommendations are optional for this channel.
-                elif isinstance(entity, types.Chat):
-                    full = await client(functions.messages.GetFullChatRequest(entity.id))
-                    about = getattr(full.full_chat, "about", "") or ""
-                links.extend((dest, "description", 0) for dest in public_links(about))
-                messages = await client.get_messages(entity, limit=claimed["recent_limit"])
-                for msg in messages:
-                    if msg is None:
+                    outcome = await self._visit_topic(client, claimed)
+                    if "wait" not in outcome:
+                        visits += 1
+                        for key in ("chats", "skipped", "errors"):
+                            result[key].extend(outcome.get(key, []))
                         continue
-                    text = getattr(msg, "raw_text", "") or ""
-                    urls = [e.url for e in (getattr(msg, "entities", None) or [])
-                            if isinstance(e, types.MessageEntityTextUrl)]
-                    for dest in public_links(" ".join([text, *urls])):
-                        links.append((dest, "message", msg.id))
-                # Drop links back to this chat, whether it was reached by ID or by name.
-                own = getattr(entity, "username", None)
-                selves = {locator} | ({"@" + own.lower()} if own else set())
-                links = [link for link in links if link[0] not in selves]
-                metadata = {"peer_id": utils.get_peer_id(entity), "title": title,
-                            "username": getattr(entity, "username", None), "kind": kind,
-                            "about": about, "participants_count": participants}
-                added = self.store.finish(crawl_id, locator, status="found",
-                                          metadata=metadata, links=links)
-                return {"state": "found", "locator": locator, "title": title,
-                        "kind": kind, "peer_id": metadata["peer_id"],
-                        "about": about[:600], "linked_discussion": linked,
-                        "new_nodes": added, "public_links": list(dict.fromkeys(d for d, _, _ in links))}
-            except (errors.FloodWaitError, errors.SlowModeWaitError) as exc:
-                self.store.postpone(crawl_id, locator, exc.seconds)
-                return {"state": "wait", "retry_after_seconds": exc.seconds}
-            except Exception as exc:
-                self.store.finish(crawl_id, locator, status="error",
-                                  error=f"{type(exc).__name__}: {exc}")
-                return {"state": "error", "locator": locator, "error": str(exc)}
+                    claimed = {"state": "wait", "retry_after_seconds": outcome["wait"]}
+                if claimed["state"] == "wait":
+                    seconds = claimed["retry_after_seconds"]
+                    if seconds <= MAX_IN_CALL_WAIT and slept + seconds <= IN_CALL_WAIT_BUDGET:
+                        await self.sleep(seconds)
+                        slept += seconds
+                        continue
+                if not result["chats"]:
+                    result.update(claimed)
+                break
+        return result
+
+    async def _visit_topic(self, client: Any, claimed: dict[str, Any]) -> dict[str, Any]:
+        """Read one chat for the agent to rate.
+
+        Returns {"chats" | "skipped" | "errors": [one item]}, or {"wait": seconds}
+        after a flood wait (the node is pending again).
+        """
+        crawl_id, locator = claimed["crawl_id"], claimed["locator"]
+        try:
+            entity = await client.get_entity(int(locator) if locator.startswith("-") else locator)
+            if isinstance(entity, types.User):
+                # A person, not a chat: forget the name entirely.
+                self.store.drop_person(crawl_id, locator)
+                return {"skipped": [{"reason": "person"}]}
+            kind = entity_kind(entity)
+            peer_id = utils.get_peer_id(entity)
+            existing = self.store.known_peer(crawl_id, peer_id, exclude=locator)
+            if existing:
+                self.store.merge_into(crawl_id, locator, existing)
+                return {"skipped": [{"locator": locator, "reason": "duplicate"}]}
+            about = ""
+            participants = getattr(entity, "participants_count", None)
+            group = None
+            extra: list[tuple[str, str, int]] = []
+            if isinstance(entity, types.Channel):
+                full = await client(functions.channels.GetFullChannelRequest(entity))
+                about = getattr(full.full_chat, "about", "") or ""
+                participants = getattr(full.full_chat, "participants_count", None) or participants
+                linked_id = getattr(full.full_chat, "linked_chat_id", None)
+                if linked_id:
+                    group = next((c for c in full.chats if c.id == linked_id), None)
+                if entity.broadcast and claimed["include_recommendations"]:
+                    extra += await self._recommendations(client, entity)
+            elif isinstance(entity, types.Chat):
+                full = await client(functions.messages.GetFullChatRequest(entity.id))
+                about = getattr(full.full_chat, "about", "") or ""
+            # People talk in the discussion group; the channel's posts are the fallback.
+            source = group or entity
+            try:
+                messages = await client.get_messages(source, limit=claimed["sample_size"])
+            except (errors.ChannelPrivateError, errors.ChatAdminRequiredError):
+                if source is entity:
+                    raise
+                source = entity
+                messages = await client.get_messages(entity, limit=claimed["sample_size"])
+            messages = [m for m in messages if m is not None]
+            selves = {locator} | _username_locators(entity)
+            if source is group:
+                selves |= _username_locators(group)  # The group is part of this chat.
+            elif group is not None:
+                extra += [(name, "discussion", 0) for name in _username_locators(group)]
+            candidates = [c for c in extra + traces(messages, about, known_people=people(messages))
+                          if c[0] not in selves]
+            stats = activity(messages, datetime.now(timezone.utc))
+            title = getattr(entity, "title", locator)
+            metadata = {"peer_id": peer_id, "title": title,
+                        "username": getattr(entity, "username", None), "kind": kind,
+                        "about": about, "participants_count": participants, **stats}
+            self.store.await_rating(
+                crawl_id, locator, metadata=metadata, candidates=candidates,
+                discussion_peer_id=utils.get_peer_id(group) if source is group else None)
+            return {"chats": [{"locator": locator, "title": title, "kind": kind,
+                               "peer_id": peer_id, "participants_count": participants,
+                               "about": about[:600],
+                               "discussion": getattr(group, "title", None) if group else None,
+                               **stats, "sample": sample(messages)}]}
+        except (errors.FloodWaitError, errors.SlowModeWaitError) as exc:
+            self.store.postpone(crawl_id, locator, exc.seconds)
+            return {"wait": exc.seconds}
+        except Exception as exc:
+            self.store.finish(crawl_id, locator, status="error",
+                              error=f"{type(exc).__name__}: {exc}")
+            return {"errors": [{"locator": locator, "error": str(exc)}]}
+
+    @staticmethod
+    async def _recommendations(client: Any, entity: Any) -> list[tuple[str, str, int]]:
+        try:
+            recommended = await client(functions.channels.GetChannelRecommendationsRequest(entity))
+        except (errors.FloodWaitError, errors.SlowModeWaitError):
+            raise
+        except errors.RPCError:
+            return []  # Recommendations are optional for this channel.
+        return [(normalize_locator("@" + c.username), "recommendation", 0)
+                for c in recommended.chats[:5]
+                if isinstance(c, types.Channel) and getattr(c, "username", None)]
+
+    async def _visit_legacy(self, client: Any, claimed: dict[str, Any]) -> dict[str, Any]:
+        crawl_id, locator = claimed["crawl_id"], claimed["locator"]
+        try:
+            entity = await client.get_entity(int(locator) if locator.startswith("-") else locator)
+            if isinstance(entity, types.User):
+                self.store.finish(crawl_id, locator, status="skipped",
+                                  error="Private user, not a channel or group")
+                return {"state": "skipped", "locator": locator}
+            kind = entity_kind(entity)
+            title = getattr(entity, "title", locator)
+            about = ""
+            participants = getattr(entity, "participants_count", None)
+            linked: str | None = None
+            links: list[tuple[str, str, int]] = []
+            if isinstance(entity, types.Channel):
+                full = await client(functions.channels.GetFullChannelRequest(entity))
+                about = getattr(full.full_chat, "about", "") or ""
+                # Channel entities omit the count; the full channel info has it.
+                participants = getattr(full.full_chat, "participants_count", None) or participants
+                linked_id = getattr(full.full_chat, "linked_chat_id", None)
+                if linked_id:
+                    linked_entity = next((c for c in full.chats if c.id == linked_id), None)
+                    if linked_entity:
+                        linked = getattr(linked_entity, "title", None)
+                        username = getattr(linked_entity, "username", None)
+                        if username:
+                            links.append((normalize_locator("@" + username), "discussion", 0))
+                if entity.broadcast and claimed["include_recommendations"]:
+                    try:
+                        recommended = await client(
+                            functions.channels.GetChannelRecommendationsRequest(entity))
+                        for candidate in recommended.chats[:5]:
+                            username = getattr(candidate, "username", None)
+                            if isinstance(candidate, types.Channel) and username:
+                                links.append((normalize_locator("@" + username),
+                                              "recommendation", 0))
+                    except (errors.FloodWaitError, errors.SlowModeWaitError):
+                        raise
+                    except errors.RPCError:
+                        pass  # Recommendations are optional for this channel.
+            elif isinstance(entity, types.Chat):
+                full = await client(functions.messages.GetFullChatRequest(entity.id))
+                about = getattr(full.full_chat, "about", "") or ""
+            links.extend((dest, "description", 0) for dest in public_links(about))
+            messages = await client.get_messages(entity, limit=claimed["recent_limit"])
+            for msg in messages:
+                if msg is None:
+                    continue
+                text = getattr(msg, "raw_text", "") or ""
+                urls = [e.url for e in (getattr(msg, "entities", None) or [])
+                        if isinstance(e, types.MessageEntityTextUrl)]
+                for dest in public_links(" ".join([text, *urls])):
+                    links.append((dest, "message", msg.id))
+            # Drop links back to this chat, whether it was reached by ID or by name.
+            own = getattr(entity, "username", None)
+            selves = {locator} | ({"@" + own.lower()} if own else set())
+            links = [link for link in links if link[0] not in selves]
+            metadata = {"peer_id": utils.get_peer_id(entity), "title": title,
+                        "username": getattr(entity, "username", None), "kind": kind,
+                        "about": about, "participants_count": participants}
+            added = self.store.finish(crawl_id, locator, status="found",
+                                      metadata=metadata, links=links)
+            return {"state": "found", "locator": locator, "title": title,
+                    "kind": kind, "peer_id": metadata["peer_id"],
+                    "about": about[:600], "linked_discussion": linked,
+                    "new_nodes": added, "public_links": list(dict.fromkeys(d for d, _, _ in links))}
+        except (errors.FloodWaitError, errors.SlowModeWaitError) as exc:
+            self.store.postpone(crawl_id, locator, exc.seconds)
+            return {"state": "wait", "retry_after_seconds": exc.seconds}
+        except Exception as exc:
+            self.store.finish(crawl_id, locator, status="error",
+                              error=f"{type(exc).__name__}: {exc}")
+            return {"state": "error", "locator": locator, "error": str(exc)}
