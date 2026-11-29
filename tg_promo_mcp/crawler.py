@@ -578,11 +578,13 @@ class CrawlerService:
                 source = entity
                 messages = await client.get_messages(entity, limit=claimed["sample_size"])
             messages = [m for m in messages if m is not None]
-            selves = {locator} | _username_locators(entity)
+            selves = {locator, str(peer_id)} | _username_locators(entity)
             if source is group:
                 selves |= _username_locators(group)  # The group is part of this chat.
-            if parent is not None:
+                selves.add(str(utils.get_peer_id(group)))
+            if parent_peer_id is not None:
                 selves |= _username_locators(parent)  # So is the parent channel.
+                selves.add(str(parent_peer_id))
             elif group is not None:
                 extra += [(name, "discussion", 0) for name in _username_locators(group)]
             candidates = [c for c in extra + traces(messages, about, known_people=people(messages))
