@@ -1,25 +1,27 @@
 # Telegram Publishing MCP
 
-Локальный MCP‑сервер для публикаций от **личного аккаунта** через MTProto (Telethon). Он позволяет AI‑клиенту исследовать сеть каналов и групп, читать контекст выбранных площадок, готовить черновики постов, статей, объявлений, ответов и комментариев, а затем отправлять утверждённые тексты. Комментарий к посту канала попадает в привязанную группу обсуждений. В группах и комментариях отправка выполняется от пользователя; публикация внутри канала отображается от имени канала по правилам Telegram.
+**English** | [Русский](README.ru.md)
 
-Публикации ограничены вручную выбранными площадками. Паук может находить другие публичные каналы и группы, но не добавляет их в список разрешённых для публикации. Сервер и паук никогда не вступают в чаты: вступление возможно только командой `tg-promo allow @chat --join` в терминале, не более 5 раз в сутки. Сервер не отправляет личные сообщения и не делает массовую рассылку. Внешние сайты объявлений в этот проект не входят: для них нужны отдельные интеграции и права доступа.
+A local MCP server for publishing from a **personal Telegram account** over MTProto (Telethon). It lets an AI client explore a network of channels and groups, read context from chosen venues, draft posts, articles, announcements, replies and comments, and then send approved texts. A comment on a channel post goes to the linked discussion group. In groups and comments messages are sent as the user; a post inside a channel appears under the channel's name, per Telegram's rules.
 
-## Установка
+Publishing is limited to venues you pick by hand. The crawler can discover other public channels and groups but never adds them to the publishing allowlist. Neither the server nor the crawler ever joins chats: joining is possible only with `tg-promo allow @chat --join` in a terminal, at most 5 times per 24 hours. The server sends no private messages and does no mass mailing. External classified-ad sites are out of scope; they would need separate integrations and access rights.
 
-Нужен Python 3.11+. Создайте приложение в [my.telegram.org](https://my.telegram.org) → **API development tools** и получите собственные `api_id` и `api_hash`.
+## Installation
+
+Requires Python 3.11+. Create an application at [my.telegram.org](https://my.telegram.org) → **API development tools** to get your own `api_id` and `api_hash`.
 
 ```bash
 cd telegram-promo-mcp
 python3 -m venv .venv
 .venv/bin/pip install -e .
 export TG_API_ID="123456"
-export TG_API_HASH="ваш_api_hash"
-.venv/bin/tg-promo login --phone "+79990000000"
+export TG_API_HASH="your_api_hash"
+.venv/bin/tg-promo login --phone "+15550000000"
 ```
 
-Первый вход запрашивает код Telegram и, если включён, облачный пароль **в терминале**. Не передавайте эти данные AI‑клиенту. Сессия и база по умолчанию находятся в `~/.local/share/tg-promo-mcp/`; можно задать `TG_STATE_DIR`. Храните этот каталог как пароль от аккаунта, не добавляйте его в Git. Для команды входа и MCP‑сервера используйте одни и те же переменные окружения.
+The first login asks for the Telegram code and, if enabled, the cloud password **in the terminal**. Never give these to the AI client. The session and database live in `~/.local/share/tg-promo-mcp/` by default; override with `TG_STATE_DIR`. Treat that directory like your account password and keep it out of Git. Use the same environment variables for the login command and the MCP server.
 
-## Выбор площадок
+## Choosing venues
 
 ```bash
 .venv/bin/tg-promo dialogs --limit 50
@@ -29,19 +31,19 @@ export TG_API_HASH="ваш_api_hash"
 .venv/bin/tg-promo remove -1001234567890
 ```
 
-`allow` принимает username или ID из `dialogs`; приватные переписки не принимаются. Добавляйте только каналы и группы, где у вас есть право публиковать рекламу или сообщения о продукте. Удаление площадки сразу блокирует даже ранее утверждённые черновики.
+`allow` takes a username or an ID from `dialogs`; private chats with users are rejected. Only add channels and groups where you are allowed to post ads or product news. Removing a venue immediately blocks even previously approved drafts.
 
-Чтобы вступить в публичный чат и сразу разрешить его, выполните в терминале:
+To join a public chat and allow it in one step, run in a terminal:
 
 ```bash
 .venv/bin/tg-promo allow @some_chat --join
 ```
 
-Принимаются только публичные `@username` или ссылки `t.me`. Команда показывает название, тип и число участников и требует набрать `JOIN <id>`, где `<id>` — ID чата. Не более 5 вступлений за 24 часа. Если вы уже состоите в чате, вступление не выполняется, чат лишь добавляется в список. Вступление в чужие чаты ради рекламы — частая причина ограничений аккаунта; делайте это только там, где реклама допустима правилами.
+Only public `@username`s or `t.me` links are accepted. The command shows the title, type and member count and asks you to type `JOIN <id>`, where `<id>` is the chat ID. At most 5 joins per 24 hours. If you are already a member, nothing is joined and the chat is just added to the list. Joining other people's chats to advertise is a common cause of account restrictions; do it only where the rules allow ads.
 
-## Подключение к MCP‑клиенту
+## Connecting an MCP client
 
-Укажите **абсолютные** пути и реальные значения переменных в конфигурации своего клиента:
+Use **absolute** paths and real values in your client's configuration:
 
 ```json
 {
@@ -50,7 +52,7 @@ export TG_API_HASH="ваш_api_hash"
       "command": "/absolute/path/telegram-promo-mcp/.venv/bin/tg-promo-server",
       "env": {
         "TG_API_ID": "123456",
-        "TG_API_HASH": "ваш_api_hash",
+        "TG_API_HASH": "your_api_hash",
         "TG_STATE_DIR": "/absolute/path/to/private/tg-promo-state"
       }
     }
@@ -58,80 +60,80 @@ export TG_API_HASH="ваш_api_hash"
 }
 ```
 
-Сервер использует stdio; вход по коду выполняется только через `tg-promo login` до запуска клиента. Если клиенту неудобно передавать секреты в `env`, запустите его из терминала с экспортированными переменными.
+The server uses stdio; the code-based login happens only through `tg-promo login`, before the client starts. If your client can't conveniently pass secrets in `env`, start it from a terminal with the variables exported.
 
-## Рабочий цикл
+## Workflow
 
-1. Попросите AI‑клиента вызвать `list_targets`, при необходимости `recent_messages`, затем `prepare_publication`. Например: «Подготовь короткое объявление о запуске для @my_product_channel». Для комментария укажите `kind="comment"` и ID поста канала в `reference_message_id`; для ответа в группе — `kind="reply"` и ID сообщения или стартового сообщения темы форума.
-   Чтобы найти обсуждения по теме в разрешённом чате, есть `search_messages(target, query, limit, offset_id, since_days)`: поиск по словам по всем темам форума, только чтение, без авторов; листать дальше — `offset_id = next_offset_id`. `recent_messages` тоже принимает `offset_id`, чтобы листать назад.
-2. В терминале выполните `.venv/bin/tg-promo show ID`, затем `.venv/bin/tg-promo approve ID`. Команда показывает полный текст и требует набрать `APPROVE ID`.
-3. Попросите AI‑клиента вызвать `publish_next_part` с тем же ID. Инструмент отправляет ровно **одно** сообщение за вызов. Для длинной статьи повторяйте его, пока статус не станет `sent`; прогресс виден через `view_draft`.
+1. Ask the AI client to call `list_targets`, optionally `recent_messages`, then `prepare_publication`. For example: "Draft a short launch announcement for @my_product_channel". For a comment, use `kind="comment"` and the channel post ID in `reference_message_id`; for a reply in a group, use `kind="reply"` and the ID of the message or of a forum topic's starting message.
+   To find discussions of a subject in an allowed chat, use `search_messages(target, query, limit, offset_id, since_days)`: a keyword search across all forum topics, read-only, without authors; page further with `offset_id = next_offset_id`. `recent_messages` also takes `offset_id` to page backwards.
+2. In a terminal run `.venv/bin/tg-promo show ID`, then `.venv/bin/tg-promo approve ID`. The command shows the full text and asks you to type `APPROVE ID`.
+3. Ask the AI client to call `publish_next_part` with the same ID. Each call sends exactly **one** message. For a long article repeat it until the status is `sent`; track progress with `view_draft`.
 
-`post` и `announcement` отправляют одно сообщение до 4000 единиц UTF‑16. `article` разбивается по абзацам максимум на восемь сообщений. HTML и Markdown не интерпретируются; ссылки можно вставлять обычным текстом. Изображения, загрузка файлов и внешние доски объявлений пока не поддерживаются.
+`post` and `announcement` send one message of up to 4000 UTF-16 units. `article` is split at paragraphs into at most eight messages. HTML and Markdown are not interpreted; put links in as plain text. Images, file uploads and external ad boards are not supported yet.
 
-Повторный `prepare_publication` с тем же текстом, площадкой и параметрами возвращает уже существующий черновик. Если такой текст уже был опубликован в эту площадку за последние 7 дней, сервер отказывает: это защита от повторной рассылки.
+Calling `prepare_publication` again with the same text, venue and parameters returns the existing draft. If that text was already published to that venue within the last 7 days, the server refuses: this guards against repeated mailings.
 
-> **Важно.** Утверждение защищает только от MCP‑инструментов: среди них нет команды `approve`. Если у AI‑клиента есть доступ к оболочке (например, агент для программирования), он может сам запустить `tg-promo approve` и ввести подтверждение. Подключайте этот сервер к клиенту без доступа к терминалу или запрещайте ему запуск `tg-promo`.
+> **Important.** Approval only protects against MCP tools: none of them can approve. If the AI client has shell access (for example, a coding agent), it could run `tg-promo approve` itself and type the confirmation. Connect this server to a client without terminal access, or forbid it from running `tg-promo`.
 
-## Обход каналов и чатов
+## Crawling channels and chats
 
-Через MCP вызовите `start_crawl` с исходными публичными `@username` или ссылками `t.me`:
+Call `start_crawl` over MCP with seed public `@username`s or `t.me` links:
 
 ```json
 {"seeds":["@my_product_channel"],"max_depth":2,"max_nodes":30,"recent_limit":5,"include_recommendations":true}
 ```
 
-Можно указать `"seeds":[],"include_joined":true`: тогда исходными точками станут каналы и группы из ваших диалогов (до 100, но не больше `max_nodes`). Для отдельной приватной группы, в которой вы уже состоите, укажите отрицательный ID из `tg-promo dialogs`. Личные переписки и приватные пригласительные ссылки не обходятся.
+You can pass `"seeds":[],"include_joined":true` to seed from the channels and groups in your dialogs (up to 100, but no more than `max_nodes`). For a specific private group you are already in, give its negative ID from `tg-promo dialogs`. Private chats with users and private invite links are never crawled.
 
-`crawl_next(crawl_id)` проверяет **одну** площадку за вызов. Повторяйте до `state="done"`; при `state="wait"` выдержите указанное `retry_after_seconds`. `stop_crawl` останавливает обход. `list_crawls` и `crawl_report(crawl_id, query="слово")` показывают результаты; для большого графа листайте рёбра через `edge_offset` и `edge_limit`.
+`crawl_next(crawl_id)` checks **one** venue per call. Repeat until `state="done"`; on `state="wait"` wait the given `retry_after_seconds`. `stop_crawl` stops a crawl. `list_crawls` and `crawl_report(crawl_id, query="word")` show results; page through edges of a large graph with `edge_offset` and `edge_limit`.
 
-Паук извлекает публичные ссылки из описания и не более десяти последних сообщений площадки, находит привязанную группу обсуждений и до пяти [рекомендованных Telegram каналов](https://core.telegram.org/api/recommend) на проверенный канал. Он сохраняет название, username, короткое описание и связь с источником; полные тексты сообщений и списки участников не сохраняет. Вызовы ограничены глубиной 0–3, числом площадок 1–100 и паузой между проверками. Обнаружение не даёт разрешения на публикацию: нужную площадку затем добавляют через `tg-promo allow` и отдельно утверждают каждый черновик.
+The crawler extracts public links from the description and from at most the ten latest messages of a venue, finds the linked discussion group and up to five [Telegram-recommended channels](https://core.telegram.org/api/recommend) per checked channel. It stores the title, username, a short description and the link to its source; it does not store full message texts or member lists. Calls are bounded: depth 0–3, 1–100 venues, and a pause between checks. Discovery grants no permission to publish: add the venue with `tg-promo allow` and approve each draft separately.
 
-### Поиск чатов по теме
+### Finding chats by topic
 
-Если указать `topic`, паук не просто собирает ссылки, а ищет чаты, где сейчас обсуждают тему. Параметры `start_crawl`:
+With `topic` set, the crawler doesn't just collect links; it looks for chats where the topic is being discussed right now. `start_crawl` parameters:
 
-- `topic` — тема, 1–500 символов;
-- `keywords` — до 10 ключевых слов (без учёта регистра): по ним паук добавляет исходные точки двумя способами — ищет публичные чаты по названию и ищет сообщения в ваших собственных чатах, включая закрытые группы, в которых вы состоите; выборки сообщений этих чатов затем показываются AI для оценки;
-- `min_score` — порог оценки 0–10 (по умолчанию 6): чаты с оценкой не ниже порога обходятся дальше;
-- `sample_size` — сколько последних сообщений показывать в выборке, 1–30 (по умолчанию 15).
+- `topic` — the topic, 1–500 characters;
+- `keywords` — up to 10 keywords (case-insensitive). The crawler adds seeds from them in two ways: it searches public chats by name, and it searches messages in your own chats, including private groups you belong to. Message samples from those chats are then shown to the AI for rating;
+- `min_score` — rating threshold 0–10 (default 6): chats rated at or above it are explored further;
+- `sample_size` — how many recent messages to show in a sample, 1–30 (default 15).
 
-В режиме темы `include_recommendations` по умолчанию выключен (без темы — включён).
+In topic mode `include_recommendations` defaults to off (on without a topic).
 
 ```json
-{"seeds":["@my_product_channel"],"topic":"самостоятельная публикация приложений в Google Play","keywords":["google play","публикация приложения"],"min_score":6,"sample_size":15}
+{"seeds":["@my_product_channel"],"topic":"self-publishing apps on Google Play","keywords":["google play","app publishing"],"min_score":6,"sample_size":15}
 ```
 
-Цикл работы:
+The loop:
 
-1. `crawl_next(crawl_id, batch=3)` проверяет от 1 до 5 площадок за вызов и возвращает для каждой анонимную выборку последних сообщений (`sample`, до 200 символов на сообщение; сообщения без текста помечены `[media]`).
-2. Для **каждого** возвращённого чата вызовите `rate_chat(crawl_id, locator, score, reason)`: `score` — целое 0–10 (насколько тему обсуждают в чате сейчас, а не только насколько он близок по смыслу), `reason` — до 300 символов. Пока есть неоценённые чаты, `crawl_next` может вернуть состояние `state="needs_rating"`: в `locators` — чаты, которые ещё нужно оценить, в `retry_after_seconds` — через сколько секунд самая старая неоценённая проверка устареет. Оценка, не выставленная за 15 минут, сбрасывается, и чат проверяется заново.
-3. Повторяйте, пока `state` не станет `done`. Короткие паузы Telegram (до 30 секунд, всего не более 60 секунд за вызов) обрабатываются внутри вызова; более длинные возвращаются как `state="wait"` с `retry_after_seconds`.
-4. Покажите итог: `crawl_report(crawl_id, min_score=6)`.
+1. `crawl_next(crawl_id, batch=3)` checks 1 to 5 venues per call and returns an anonymised sample of recent messages for each (`sample`, up to 200 characters per message; messages without text are marked `[media]`).
+2. For **each** returned chat, call `rate_chat(crawl_id, locator, score, reason)`: `score` is an integer 0–10 (how much the topic is discussed in the chat now, not just how related it is), `reason` is at most 300 characters. While chats remain unrated, `crawl_next` may return `state="needs_rating"`: `locators` lists the chats still to rate, and `retry_after_seconds` says when the oldest unrated check expires. A rating not given within 15 minutes is reset and the chat is checked again.
+3. Repeat until `state` is `done`. Short Telegram waits (up to 30 seconds, at most 60 seconds per call) are handled inside the call; longer ones come back as `state="wait"` with `retry_after_seconds`.
+4. Show the result: `crawl_report(crawl_id, min_score=6)`.
 
-Готовый запрос:
+A ready-made prompt:
 
-> Найди чаты, где обсуждают <тема>: start_crawl с topic и keywords, затем без остановок crawl_next и rate_chat для каждого чата до done, в конце покажи crawl_report с min_score=6.
+> Find chats where people discuss <topic>: start_crawl with topic and keywords, then crawl_next and rate_chat for every chat without stopping until done, and finally show crawl_report with min_score=6.
 
-Тексты сообщений не сохраняются: выборка существует только в ответе инструмента. Упоминания, оказавшиеся аккаунтами людей, удаляются из результатов и не учитываются в `max_nodes`. Паук по-прежнему не вступает в чаты.
+Message texts are not stored: a sample exists only in the tool response. Mentions that turn out to be people's accounts are removed from the results and don't count toward `max_nodes`. The crawler still never joins chats.
 
-Чтобы не подтверждать каждый вызов, разрешите в настройках разрешений своего MCP‑клиента инструменты обхода: `start_crawl`, `crawl_next`, `rate_chat`, `crawl_report`, `list_crawls` и `stop_crawl`. Они не публикуют и не вступают в чаты. Не разрешайте автоматически инструменты публикации (`prepare_publication`, `publish_next_part`): они должны требовать подтверждения.
+To avoid confirming every call, allow the crawl tools in your MCP client's permission settings: `start_crawl`, `crawl_next`, `rate_chat`, `crawl_report`, `list_crawls` and `stop_crawl`. They never post or join chats. Do not auto-allow the publishing tools (`prepare_publication`, `publish_next_part`): they must require confirmation.
 
-### Лимиты отправки и сверка
+### Send limits and reconciliation
 
-Минимальный интервал между отправками в одну площадку — 30 секунд, предел — 12 сообщений в площадку и 60 всего за последние 24 часа. Telegram может установить собственные ограничения или запретить публикацию. При сетевой ошибке результат отмечается `uncertain`, чтобы не повторить уже доставленный текст. Проверьте чат и выполните одну из команд:
+Sends to one venue are at least 30 seconds apart, with a cap of 12 messages per venue and 60 in total over the last 24 hours. Telegram may impose its own limits or forbid posting. On a network error the result is marked `uncertain` so an already delivered text is not sent twice. Check the chat and run one of:
 
 ```bash
 .venv/bin/tg-promo reconcile ID --sent-message-id 12345
 .venv/bin/tg-promo reconcile ID --not-sent
 ```
 
-Первая команда отмечает найденное сообщение опубликованным, вторая разрешает повторную попытку после проверки, что сообщения нет.
+The first marks the found message as published; the second allows a retry once you've confirmed the message isn't there.
 
-## Проверка
+## Testing
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Тесты используют имитацию Telegram и не публикуют ничего в сети. Для реальной работы необходимы ваш вход в аккаунт, выбранные площадки и их правила. Учитывайте [условия Telegram API](https://core.telegram.org/api/terms) и [предупреждение о спаме](https://core.telegram.org/api/obtaining_api_id).
+The tests use a fake Telegram and publish nothing online. Real use requires your account login, chosen venues and their rules. Mind the [Telegram API terms](https://core.telegram.org/api/terms) and the [spam warning](https://core.telegram.org/api/obtaining_api_id).
