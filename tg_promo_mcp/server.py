@@ -58,9 +58,9 @@ async def account_status() -> dict[str, Any]:
 
 
 @tool()
-def list_targets() -> list[dict[str, Any]]:
-    """List groups and channels explicitly authorized by the account owner."""
-    return store.targets()
+async def list_targets() -> list[dict[str, Any]]:
+    """List groups and channels authorized by the account owner, with can_write and the reason (write_block) when the account cannot write there."""
+    return await service.list_targets()
 
 
 @tool()

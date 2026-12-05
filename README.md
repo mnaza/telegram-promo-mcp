@@ -121,7 +121,7 @@ To avoid confirming every call, allow the crawl tools in your MCP client's permi
 
 ### Send limits and reconciliation
 
-Sends to one venue are at least 30 seconds apart, with a cap of 12 messages per venue and 60 in total over the last 24 hours. Telegram may impose its own limits or forbid posting. On a network error the result is marked `uncertain` so an already delivered text is not sent twice. Check the chat and run one of:
+Sends to one venue are at least 30 seconds apart, with a cap of 12 messages per venue and 60 in total over the last 24 hours. Telegram may impose its own limits or forbid posting. `list_targets` shows `can_write` for each venue (membership, mute, read-only group, channel admin rights), and `prepare_publication` refuses a venue where the account cannot write. If Telegram still refuses (for example a captcha mute after joining), the result is `forbidden`: nothing was sent, the draft stays approved and can be retried once writing is possible. On a network error the result is marked `uncertain` so an already delivered text is not sent twice. Check the chat and run one of:
 
 ```bash
 .venv/bin/tg-promo reconcile ID --sent-message-id 12345

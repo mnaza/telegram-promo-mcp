@@ -55,6 +55,47 @@ def entity_kind(entity: Any) -> str:
     raise ValueError("Only channels and groups may be publishing targets; private users are excluded")
 
 
+# Telegram's definite refusals: the message was certainly not sent.
+FORBIDDEN_ERRORS = tuple(getattr(errors, name) for name in (
+    "ChatWriteForbiddenError", "UserBannedInChannelError", "ChatAdminRequiredError",
+    "ChatRestrictedError", "ChatSendPlainForbiddenError", "ChatGuestSendForbiddenError",
+    "ChannelPrivateError", "TopicClosedError") if hasattr(errors, name))
+
+
+def _active(rights: Any, flag: str) -> bool:
+    if rights is None or not getattr(rights, flag, False):
+        return False
+    until = getattr(rights, "until_date", None)
+    # until_date unset or in the far future means "forever".
+    return until is None or until > datetime.now(timezone.utc)
+
+
+def write_block(entity: Any, kind: str = "post") -> str | None:
+    """Why the account cannot write here, or None. Best effort from the entity's own flags."""
+    if isinstance(entity, types.Chat):
+        return "the account left this group" if entity.left else None
+    if not isinstance(entity, types.Channel):
+        return None
+    if entity.broadcast:
+        if kind == "comment":
+            return None  # Comments go to the linked discussion group.
+        if entity.creator or getattr(entity.admin_rights, "post_messages", False):
+            return None
+        return "posting in this channel needs admin rights"
+    if entity.left:
+        return "the account is not a member; join it locally with `tg-promo allow TARGET --join`"
+    if entity.creator or entity.admin_rights:
+        return None
+    for flag in ("send_messages", "send_plain"):
+        if _active(entity.banned_rights, flag):
+            until = entity.banned_rights.until_date
+            return f"the account is muted here{f' until {until.isoformat()}' if until else ''}"
+    for flag in ("send_messages", "send_plain"):
+        if _active(entity.default_banned_rights, flag):
+            return "only admins can write in this group"
+    return None
+
+
 def _message(msg: Any) -> dict[str, Any]:
     return {"id": msg.id, "date": msg.date.isoformat() if msg.date else None,
             "text": (msg.raw_text or "")[:3000], "reply_to_id": msg.reply_to_msg_id}
@@ -101,6 +142,19 @@ class PromotionService:
         if utils.get_peer_id(entity) != peer_id or entity_kind(entity) != allowed["kind"]:
             raise ValueError("Target identity changed; no message was sent")
         return entity
+
+    async def list_targets(self) -> list[dict[str, Any]]:
+        targets = self.store.targets()
+        async with self._lock, self.client_factory(self.config) as client:
+            for item in targets:
+                try:
+                    block = write_block(await self._saved_target(client, item["peer_id"]),
+                                        "comment" if item["kind"] == "channel" else "reply")
+                except Exception as exc:  # One broken target must not hide the rest.
+                    item.update(can_write=None, write_block=f"check failed: {type(exc).__name__}")
+                    continue
+                item.update(can_write=block is None, write_block=block)
+        return targets
 
     async def account_status(self) -> dict[str, Any]:
         async with self._lock, self.client_factory(self.config) as client:
@@ -175,6 +229,9 @@ class PromotionService:
                 raise ValueError("A comment requires a broadcast channel with linked discussion")
             if kind == "reply" and allowed["kind"] != "group":
                 raise ValueError("A reply requires a group; use comment for a channel post")
+            block = write_block(entity, kind)
+            if block:
+                raise ValueError(f"Cannot write here: {block}; no draft was created")
             if reference_message_id is not None:
                 message = await client.get_messages(entity, ids=reference_message_id)
                 if message is None:
@@ -188,6 +245,10 @@ class PromotionService:
         async with self._lock, self.client_factory(self.config) as client:
             draft = self.store.draft(draft_id)
             entity = await self._saved_target(client, draft["peer_id"])
+            block = (write_block(entity, draft["kind"])
+                     if draft["status"] in ("approved", "in_progress") else None)
+            if block:  # Other statuses are refused by reserve_next with their own reason.
+                raise PublishBlocked(f"Cannot write here: {block}; no message was sent")
             send_as = None
             if draft["kind"] == "comment" or (isinstance(entity, types.Channel) and entity.megagroup):
                 # Telegram may otherwise retain a prior 'send as channel' setting.
@@ -213,6 +274,11 @@ class PromotionService:
                 self.store.failed(draft_id, str(exc), known_not_sent=True)
                 return {"status": "rate_limited", "retry_after_seconds": exc.seconds,
                         "draft_id": draft_id}
+            except FORBIDDEN_ERRORS as exc:
+                # Telegram refused outright, so nothing was sent: no reconcile needed.
+                self.store.failed(draft_id, f"{type(exc).__name__}: {exc}", known_not_sent=True)
+                return {"status": "forbidden", "draft_id": draft_id, "error": str(exc),
+                        "action": "Join the chat, pass its captcha or wait out the mute, then retry"}
             except Exception as exc:
                 # A network failure may occur after Telegram accepts a message.
                 # Never retry that part automatically; check the chat first.

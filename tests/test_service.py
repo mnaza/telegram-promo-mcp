@@ -17,7 +17,7 @@ from tg_promo_mcp.store import PublishBlocked, Store
 class FakeClient:
     def __init__(self):
         self.channel = types.Channel(123, "Product Channel", types.ChatPhotoEmpty(),
-                                     datetime.now(timezone.utc), broadcast=True,
+                                     datetime.now(timezone.utc), broadcast=True, creator=True,
                                      access_hash=456, username="productchannel")
         self.group = types.Channel(789, "Partner Group", types.ChatPhotoEmpty(),
                                    datetime.now(timezone.utc), megagroup=True,
@@ -212,6 +212,73 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(PublishBlocked, "Wait"):
             await self.service.publish_next_part(second["id"])
         self.assertEqual(len(self.fake.sent), 1)
+
+    async def test_forbidden_send_is_known_not_sent_and_does_not_block_target(self):
+        from telethon import errors
+        self.allow(self.fake.group)
+        draft = await self.service.prepare("@partnergroup", "Hello group")
+        self.store.approve(draft["id"])
+        self.fake.next_error = errors.ChatWriteForbiddenError(request=None)
+        result = await self.service.publish_next_part(draft["id"])
+        self.assertEqual(result["status"], "forbidden")
+        self.assertIn("can't write", result["error"])
+        self.assertEqual(self.store.draft(draft["id"])["status"], "approved")
+        # No reconcile needed: the same draft goes out once writing is possible.
+        self.assertEqual((await self.service.publish_next_part(draft["id"]))["status"], "sent")
+
+    async def test_banned_in_channel_is_forbidden_too(self):
+        from telethon import errors
+        self.allow(self.fake.group)
+        draft = await self.service.prepare("@partnergroup", "Hello group")
+        self.store.approve(draft["id"])
+        self.fake.next_error = errors.UserBannedInChannelError(request=None)
+        self.assertEqual((await self.service.publish_next_part(draft["id"]))["status"], "forbidden")
+
+    async def test_prepare_refuses_group_the_account_left(self):
+        self.allow(self.fake.group)
+        self.fake.group.left = True
+        with self.assertRaisesRegex(ValueError, "not a member"):
+            await self.service.prepare("@partnergroup", "Hello group")
+
+    async def test_prepare_refuses_when_muted(self):
+        self.allow(self.fake.group)
+        self.fake.group.banned_rights = types.ChatBannedRights(
+            until_date=datetime.now(timezone.utc) + timedelta(days=1), send_messages=True)
+        with self.assertRaisesRegex(ValueError, "muted"):
+            await self.service.prepare("@partnergroup", "Hello group")
+
+    async def test_prepare_refuses_read_only_group(self):
+        self.allow(self.fake.group)
+        self.fake.group.default_banned_rights = types.ChatBannedRights(until_date=None, send_messages=True)
+        with self.assertRaisesRegex(ValueError, "only admins"):
+            await self.service.prepare("@partnergroup", "Hello group")
+
+    async def test_prepare_refuses_post_to_foreign_channel(self):
+        self.allow(self.fake.channel)
+        self.fake.channel.creator = False
+        with self.assertRaisesRegex(ValueError, "admin"):
+            await self.service.prepare("@productchannel", "Announcement")
+        # A comment goes to the discussion group, not the channel itself.
+        await self.service.prepare("@productchannel", "Comment", kind="comment", reference_message_id=42)
+
+    async def test_publish_checks_rights_before_reserving(self):
+        self.allow(self.fake.group)
+        draft = await self.service.prepare("@partnergroup", "Hello group")
+        self.store.approve(draft["id"])
+        self.fake.group.left = True
+        with self.assertRaisesRegex(PublishBlocked, "not a member"):
+            await self.service.publish_next_part(draft["id"])
+        self.assertEqual(self.store.draft(draft["id"])["status"], "approved")
+        self.assertEqual(self.fake.sent, [])
+
+    async def test_list_targets_reports_write_access(self):
+        self.allow(self.fake.group)
+        self.allow(self.fake.channel)
+        self.fake.group.left = True
+        targets = {t["title"]: t for t in await self.service.list_targets()}
+        self.assertFalse(targets["Partner Group"]["can_write"])
+        self.assertIn("not a member", targets["Partner Group"]["write_block"])
+        self.assertTrue(targets["Product Channel"]["can_write"])
 
     def test_utf16_split_emoji(self):
         parts = split_article("😀" * 3500, max_units=3500)
