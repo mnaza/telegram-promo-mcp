@@ -3,6 +3,7 @@ name = "telegram-promo-mcp"
 version = "0.2.0"
 description = "Reviewable Telegram user-session publishing tools for MCP"
 requires-python = ">=3.11"
+license = {text = "MIT"}
 dependencies = ["mcp>=2.3,<3", "Telethon>=1.45,<2"]
 
 [project.scripts]

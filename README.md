@@ -137,3 +137,7 @@ The first marks the found message as published; the second allows a retry once y
 ```
 
 The tests use a fake Telegram and publish nothing online. Real use requires your account login, chosen venues and their rules. Mind the [Telegram API terms](https://core.telegram.org/api/terms) and the [spam warning](https://core.telegram.org/api/obtaining_api_id).
+
+## License
+
+[MIT](LICENSE)

@@ -137,3 +137,7 @@ export TG_API_HASH="ваш_api_hash"
 ```
 
 Тесты используют имитацию Telegram и не публикуют ничего в сети. Для реальной работы необходимы ваш вход в аккаунт, выбранные площадки и их правила. Учитывайте [условия Telegram API](https://core.telegram.org/api/terms) и [предупреждение о спаме](https://core.telegram.org/api/obtaining_api_id).
+
+## Лицензия
+
+[MIT](LICENSE)
