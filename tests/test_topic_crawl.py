@@ -92,6 +92,8 @@ class FakeTopicClient:
                                    chats=[request.channel])
         if isinstance(request, functions.contacts.SearchRequest):
             self.search_requests.append((request.q, request.limit))
+            if isinstance(self.search_results, dict):
+                return self.search_results.get(request.q, SimpleNamespace(chats=[], users=[]))
             return self.search_results
         if isinstance(request, functions.channels.GetChannelRecommendationsRequest):
             raise AssertionError("Recommendations are off by default in topic crawls")
@@ -263,9 +265,8 @@ class TopicCrawlTests(unittest.IsolatedAsyncioTestCase):
                                         "WHERE locator='@alice'").fetchone()[0], 0)
         finally:
             db.close()
-        # Other kinds of edges are still recorded.
-        self.assertIn(("@sourcechan", "forward"),
-                      [(e["destination"], e["via"]) for e in report["edges"]])
+        # Links to chats that never became nodes are not kept either.
+        self.assertEqual([e for e in report["edges"] if e["source"] == "@productchannel"], [])
 
     async def test_mention_edge_written_when_enqueued(self):
         cid = await self.topic()
@@ -276,6 +277,26 @@ class TopicCrawlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("@productchannel", "@alice", "mention"),
                       [(e["source"], e["destination"], e["via"])
                        for e in self.store.report(cid)["edges"]])
+
+    async def test_link_edges_kept_only_to_crawl_nodes(self):
+        cid = await self.topic()
+        await self.service.next(cid, batch=1)
+        self.store.rate(cid, "@productchannel", 8, "on topic")
+        edges = [(e["destination"], e["via"]) for e in self.store.report(cid)["edges"]]
+        self.assertIn(("@sourcechan", "forward"), edges)
+
+    async def test_keyword_seeds_leave_room_to_expand_and_rotate_keywords(self):
+        def chats(prefix, n):
+            return SimpleNamespace(users=[], chats=[
+                channel(900 + 10 * ord(prefix[0]) + i, f"{prefix}{i}", f"{prefix}chat{i}",
+                        megagroup=True) for i in range(n)])
+        self.fake.search_results = {"aa": chats("aa", 3), "bb": chats("bb", 2)}
+        job = await self.service.start([], topic="t", keywords=["aa", "bb"], max_nodes=4)
+        self.assertEqual(set(self.nodes(job["crawl_id"])), {"@aachat0", "@bbchat0"})
+        job = await self.service.start([], topic="t", keywords=["aa", "bb"], max_nodes=4,
+                                       max_depth=0)
+        self.assertEqual(set(self.nodes(job["crawl_id"])),
+                         {"@aachat0", "@bbchat0", "@aachat1", "@bbchat1"})
 
     async def test_mention_of_known_node_kept_even_if_low_rated(self):
         cid = await self.topic(seeds=("@otherchat", "@partnergroup"))

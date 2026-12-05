@@ -46,17 +46,20 @@ def _chat_locator(entity: Any) -> str | None:
 
 async def _keyword_seeds(client: Any, keywords: list[str], limit: int) -> list[str]:
     """Chats found by public search and by global search in the user's own chats."""
-    found: list[str] = []
+    per_keyword: list[list[str]] = []
     for kw in keywords:
         result = await client(functions.contacts.SearchRequest(q=kw, limit=KEYWORD_SEARCH_LIMIT))
         chats = list(result.chats)
         async for msg in client.iter_messages(None, search=kw, limit=KEYWORD_MESSAGE_LIMIT):
             chats.append(msg.chat if getattr(msg, "chat", None) is not None
                          else await msg.get_chat())
-        for chat in chats:
-            locator = _chat_locator(chat)
-            if locator and locator not in found:
-                found.append(locator)
+        per_keyword.append([loc for loc in map(_chat_locator, chats) if loc])
+    # Take keywords in turn, so one broad keyword cannot fill every seed slot.
+    found: list[str] = []
+    for rank in range(max(map(len, per_keyword), default=0)):
+        for locators in per_keyword:
+            if rank < len(locators) and locators[rank] not in found:
+                found.append(locators[rank])
     return found[:limit]
 
 
@@ -343,6 +346,10 @@ class CrawlStore:
                 WHERE crawl_id=? AND source=? AND via='mention' AND destination IN
                 (SELECT locator FROM crawl_nodes WHERE crawl_id=?)""",
                 (crawl_id, locator, crawl_id))
+            # Keep edges only to chats of this crawl: an unvisited username may be a person.
+            db.execute("""DELETE FROM crawl_edges WHERE crawl_id=? AND source=? AND destination
+                NOT IN (SELECT locator FROM crawl_nodes WHERE crawl_id=?)""",
+                (crawl_id, locator, crawl_id))
             db.execute("DELETE FROM crawl_candidates WHERE crawl_id=? AND source=?",
                        (crawl_id, locator))
             return {"locator": locator, "score": score, "enqueued": added}
@@ -470,7 +477,10 @@ class CrawlerService:
                         if len(set(normalized)) >= max_nodes:
                             break
                 if keywords:
-                    found = await _keyword_seeds(client, keywords, max_nodes)
+                    # Keep half of the slots for chats found from well-rated ones.
+                    share = max(1, max_nodes // 2) if max_depth > 0 else max_nodes
+                    room = max(0, max_nodes - len(set(normalized)))
+                    found = await _keyword_seeds(client, keywords, min(share, room))
                     if not found and not normalized:
                         raise ValueError("No chats found for these keywords")
                     normalized.extend(found)

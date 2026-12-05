@@ -94,7 +94,7 @@ The crawler extracts public links from the description and from at most the ten 
 With `topic` set, the crawler doesn't just collect links; it looks for chats where the topic is being discussed right now. `start_crawl` parameters:
 
 - `topic` — the topic, 1–500 characters;
-- `keywords` — up to 10 keywords (case-insensitive). The crawler adds seeds from them in two ways: it searches public chats by name, and it searches messages in your own chats, including private groups you belong to. Message samples from those chats are then shown to the AI for rating;
+- `keywords` — up to 10 keywords (case-insensitive). The crawler adds seeds from them in two ways: it searches public chats by name, and it searches messages in your own chats, including private groups you belong to. Message samples from those chats are then shown to the AI for rating. Keywords take turns, and their seeds fill at most half of `max_nodes` (all of it when `max_depth` is 0), so the rest is left for chats found from well-rated ones;
 - `min_score` — rating threshold 0–10 (default 6): chats rated at or above it are explored further;
 - `sample_size` — how many recent messages to show in a sample, 1–30 (default 15).
 

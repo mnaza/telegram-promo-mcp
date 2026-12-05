@@ -94,6 +94,16 @@ class TraceTests(unittest.TestCase):
         out = traces([msg(5, "here", entities=[url])], about="see t.me/partner_chat")
         self.assertEqual(out, [("@partner_chat", "description", 0), ("@other_chat", "message", 5)])
 
+    def test_boost_link_points_to_the_channel_not_to_boost(self):
+        out = traces([], about="Vote: t.me/boost/tekhnocafe and https://t.me/boost?c=123")
+        self.assertEqual(out, [("@tekhnocafe", "description", 0)])
+
+    def test_bot_usernames_are_not_chats(self):
+        text = "try t.me/some_helper_bot or @AnotherBot, chat @real_chat"
+        entities = [mention(text, "@AnotherBot"), mention(text, "@real_chat")]
+        out = traces([msg(1, text, entities=entities)], about="bot: t.me/x_service_bot")
+        self.assertEqual(out, [("@real_chat", "mention", 1)])
+
     def test_people(self):
         user = types.User(1, username="Alice")
         chan = types.Channel(5, "N", types.ChatPhotoEmpty(), NOW, broadcast=True, username="news")

@@ -86,8 +86,9 @@ class TopicStoreTests(unittest.TestCase):
         rep = self.store.report(cid)
         self.assertEqual(self.statuses(cid)["@alpha"], "pending")
         self.assertNotIn("@carol", self.statuses(cid))
-        self.assertIn((second["locator"], "@carol"),
-                      {(e["source"], e["destination"]) for e in rep["edges"]})
+        # A low-rated chat keeps no edges to chats outside the crawl.
+        self.assertNotIn((second["locator"], "@carol"),
+                         {(e["source"], e["destination"]) for e in rep["edges"]})
 
     def test_rate_respects_depth_and_node_limits(self):
         cid = self.topic_crawl(max_depth=0)

@@ -11,15 +11,15 @@ from telethon import types
 _USERNAME = r"[A-Za-z0-9_]{5,32}"
 _PUBLIC_LINK = re.compile(
     rf"(?<![A-Za-z0-9_.])(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/"
-    rf"(?:s/)?(?P<name>{_USERNAME})(?=[/?#\s.,;:!)]|$)", re.IGNORECASE
+    rf"(?:s/|boost/)?(?P<name>{_USERNAME})(?=[/?#\s.,;:!)]|$)", re.IGNORECASE
 )
 _SEED_URL = re.compile(
     rf"^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/"
-    rf"(?:s/)?(?P<name>{_USERNAME})(?:/\d+)?/?$", re.IGNORECASE
+    rf"(?:s/|boost/)?(?P<name>{_USERNAME})(?:/\d+)?/?$", re.IGNORECASE
 )
 _RESERVED = {
     "joinchat", "addstickers", "addemoji", "addtheme", "addlist", "proxy",
-    "socks", "share", "login", "iv", "c", "s", "username", "setlanguage",
+    "socks", "share", "login", "iv", "c", "s", "username", "setlanguage", "boost",
 }
 MAX_MENTIONS = 10
 
@@ -137,9 +137,15 @@ def _forward_source(message) -> str | None:
     return None  # A chat without a public name cannot be visited.
 
 
+def _is_bot(locator: str) -> bool:
+    # Telegram reserves usernames ending in "bot" for bots.
+    return locator.endswith("bot")
+
+
 def traces(messages: list, about: str = "",
            known_people: set[str] = frozenset()) -> list[tuple[str, str, int]]:
     """Chats referenced by a chat: (locator, via, message_id), first seen first."""
+    known_people = set(known_people)
     found: dict[tuple[str, str, int], None] = {}
     for locator in public_links(about or ""):
         if locator not in known_people:
@@ -162,7 +168,7 @@ def traces(messages: list, about: str = "",
             first_mention.setdefault(locator, message.id)
     for locator, _ in mention_counts.most_common(MAX_MENTIONS):
         found[(locator, "mention", first_mention[locator])] = None
-    return list(found)
+    return [item for item in found if not _is_bot(item[0])]
 
 
 def people(messages: list) -> set[str]:
