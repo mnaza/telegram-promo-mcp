@@ -98,6 +98,15 @@ class TraceTests(unittest.TestCase):
         out = traces([], about="Vote: t.me/boost/tekhnocafe and https://t.me/boost?c=123")
         self.assertEqual(out, [("@tekhnocafe", "description", 0)])
 
+    def test_plain_usernames_in_description_are_followed(self):
+        about = ("Chats: @TelethonChat, @TelethonRussian.\n"
+                 "Mail me@example.com, see t.me/x_chat or @x_chat; @abc is too short")
+        self.assertEqual(traces([], about=about), [
+            ("@x_chat", "description", 0),
+            ("@telethonchat", "description", 0),
+            ("@telethonrussian", "description", 0),
+        ])
+
     def test_bot_usernames_are_not_chats(self):
         text = "try t.me/some_helper_bot or @AnotherBot, chat @real_chat"
         entities = [mention(text, "@AnotherBot"), mention(text, "@real_chat")]

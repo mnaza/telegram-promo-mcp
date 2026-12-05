@@ -17,6 +17,7 @@ _SEED_URL = re.compile(
     rf"^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/"
     rf"(?:s/|boost/)?(?P<name>{_USERNAME})(?:/\d+)?/?$", re.IGNORECASE
 )
+_PLAIN_MENTION = re.compile(rf"(?<![A-Za-z0-9_.@/])@(?P<name>{_USERNAME})(?![A-Za-z0-9_])")
 _RESERVED = {
     "joinchat", "addstickers", "addemoji", "addtheme", "addlist", "proxy",
     "socks", "share", "login", "iv", "c", "s", "username", "setlanguage", "boost",
@@ -41,6 +42,19 @@ def normalize_locator(value: str) -> str:
 def public_links(text: str) -> list[str]:
     found = []
     for match in _PUBLIC_LINK.finditer(text):
+        try:
+            locator = normalize_locator("@" + match.group("name"))
+        except ValueError:
+            continue
+        if locator not in found:
+            found.append(locator)
+    return found
+
+
+def _plain_mentions(text: str) -> list[str]:
+    """@usernames written as plain text (a description has no mention entities)."""
+    found = []
+    for match in _PLAIN_MENTION.finditer(text):
         try:
             locator = normalize_locator("@" + match.group("name"))
         except ValueError:
@@ -147,7 +161,7 @@ def traces(messages: list, about: str = "",
     """Chats referenced by a chat: (locator, via, message_id), first seen first."""
     known_people = set(known_people)
     found: dict[tuple[str, str, int], None] = {}
-    for locator in public_links(about or ""):
+    for locator in public_links(about or "") + _plain_mentions(about or ""):
         if locator not in known_people:
             found[(locator, "description", 0)] = None
     mention_counts: Counter[str] = Counter()

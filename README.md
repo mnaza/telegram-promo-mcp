@@ -87,7 +87,7 @@ You can pass `"seeds":[],"include_joined":true` to seed from the channels and gr
 
 `crawl_next(crawl_id)` checks **one** venue per call. Repeat until `state="done"`; on `state="wait"` wait the given `retry_after_seconds`. `stop_crawl` stops a crawl. `list_crawls` and `crawl_report(crawl_id, query="word")` show results; page through edges of a large graph with `edge_offset` and `edge_limit`.
 
-The crawler extracts public links from the description and from at most the ten latest messages of a venue, finds the linked discussion group and up to five [Telegram-recommended channels](https://core.telegram.org/api/recommend) per checked channel. It stores the title, username, a short description and the link to its source; it does not store full message texts or member lists. Calls are bounded: depth 0–3, 1–100 venues, and a pause between checks. Discovery grants no permission to publish: add the venue with `tg-promo allow` and approve each draft separately.
+The crawler extracts public links and @usernames from the description, and links from at most the ten latest messages of a venue, finds the linked discussion group and up to five [Telegram-recommended channels](https://core.telegram.org/api/recommend) per checked channel. It stores the title, username, a short description and the link to its source; it does not store full message texts or member lists. Calls are bounded: depth 0–3, 1–100 venues, and a pause between checks. Discovery grants no permission to publish: add the venue with `tg-promo allow` and approve each draft separately.
 
 ### Finding chats by topic
 
